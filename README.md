@@ -35,6 +35,11 @@ Download for **macOS** (Apple Silicon & Intel), **Windows**, or **Linux**:
 
 **→ [cyclemetry.walkersutton.com/install](https://cyclemetry.walkersutton.com/install)**
 
+## Command-line workflows
+
+See [Headless telemetry overlays](docs/headless-overlays.md) for batch rendering,
+compositing consecutive video chapters, and inspecting GoPro telemetry.
+
 ## Templates
 
 Built-in templates give you a starting point. Drag elements, adjust colors and typography, and save your own.
