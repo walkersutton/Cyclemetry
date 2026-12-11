@@ -2118,9 +2118,11 @@ async fn native_render(
         video_path,
         video_in: stitch_video_in.unwrap_or(0.0),
     });
-    if export_format == render::scene::ExportFormat::Stitched {
+    if export_format.is_h264() {
         match &stitch {
-            None => return Err("Stitched export requires a source video".to_string()),
+            None if export_format == render::scene::ExportFormat::Stitched => {
+                return Err("Stitched export requires a source video".to_string());
+            }
             Some(s) if !std::path::Path::new(&s.video_path).exists() => {
                 return Err(format!("Source video not found: {}", s.video_path));
             }
@@ -2142,7 +2144,7 @@ async fn native_render(
         template.scene.height,
         template.scene.fps
     );
-    let output_ext = if export_format == render::scene::ExportFormat::Stitched {
+    let output_ext = if export_format.is_h264() {
         "mp4"
     } else {
         "mov"
@@ -2550,8 +2552,9 @@ async fn native_calibrate_export(
     target_height: Option<u32>,
 ) -> Result<String, String> {
     let format = render::scene::ExportFormat::from_str_lossy(&export_format);
-    if format == render::scene::ExportFormat::Stitched {
-        // Estimating a stitched export would need the source footage too;
+    if format.is_h264() {
+        // Estimating a stitched or social export would need the source
+        // footage (or the background pass) too;
         // its numbers come from real exports instead.
         return Err("Calibration is not supported for stitched export".to_string());
     }

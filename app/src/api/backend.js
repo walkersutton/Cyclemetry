@@ -420,7 +420,7 @@ export const nativeGenerateDemoCrop = (
  * @param {string} [outputDir]
  * @param {number} [targetWidth]
  * @param {number} [targetHeight]
- * @param {'prores' | 'qtrle' | 'stitched'} [exportFormat]
+ * @param {'prores' | 'qtrle' | 'stitched' | 'social'} [exportFormat]
  * @param {{videoPath: string, videoIn: number}} [stitch] — source footage for
  *   a stitched export; videoIn is seconds into the footage where the overlay's
  *   first frame lands

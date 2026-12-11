@@ -36,6 +36,10 @@ pub enum ExportFormat {
     ProRes4444,
     QtRle,
     Stitched,
+    /// Social clip: H.264 MP4 ready to post. With footage, the footage fills
+    /// the frame (cropped to the output's shape, never letterboxed); without
+    /// it, the overlay sits on black. Usually paired with a 9:16 output.
+    Social,
 }
 
 impl ExportFormat {
@@ -44,11 +48,18 @@ impl ExportFormat {
             "qtrle" => ExportFormat::QtRle,
             "prores" => ExportFormat::ProRes4444,
             "stitched" => ExportFormat::Stitched,
+            "social" => ExportFormat::Social,
             other => {
                 log::warn!("unknown export format '{other}', defaulting to ProRes 4444");
                 ExportFormat::ProRes4444
             }
         }
+    }
+
+    /// Opaque H.264 MP4 output (stitched and social clips), as opposed to the
+    /// transparent overlay formats.
+    pub fn is_h264(self) -> bool {
+        matches!(self, ExportFormat::Stitched | ExportFormat::Social)
     }
 }
 
@@ -124,7 +135,7 @@ pub fn render_video(
         (ExportFormat::Stitched, None) => {
             return Err("Stitched export requires a source video".to_string());
         }
-        (ExportFormat::Stitched, some) => some,
+        (ExportFormat::Stitched | ExportFormat::Social, some) => some,
         _ => None,
     };
 
@@ -141,15 +152,14 @@ pub fn render_video(
     // A time-lapse (`target_duration`) speeds the overlay up; the source footage
     // in a stitched export can't be sped up to match, so the two would desync.
     // Ignore compression for stitched and render the overlay at real time.
-    let activity =
-        if export_format == ExportFormat::Stitched && template.scene.target_duration.is_some() {
-            log::warn!("render_video: ignoring target_duration for stitched export");
-            let mut scene = template.scene.clone();
-            scene.target_duration = None;
-            activity.sample_for_scene(&scene, false)?
-        } else {
-            activity.sample_for_scene(&template.scene, false)?
-        };
+    let activity = if stitch.is_some() && template.scene.target_duration.is_some() {
+        log::warn!("render_video: ignoring target_duration for an export with footage");
+        let mut scene = template.scene.clone();
+        scene.target_duration = None;
+        activity.sample_for_scene(&scene, false)?
+    } else {
+        activity.sample_for_scene(&template.scene, false)?
+    };
     if progress.cancelled.load(Ordering::Relaxed) {
         return Err("Render cancelled".to_string());
     }
@@ -194,7 +204,7 @@ pub fn render_video(
     // matches the canvas dimensions (dead space around the overlay). Stitched
     // always crops internally — the overlay is composited back to full canvas,
     // so cropping is a pure encode/pipe saving with no effect on the result.
-    let crop = if full_frame && export_format != ExportFormat::Stitched {
+    let crop = if full_frame && !export_format.is_h264() {
         log::info!("render_video: full-frame export — skipping crop");
         None
     } else {
@@ -255,6 +265,20 @@ pub fn render_video(
             "-i",
             &st.video_path,
         ]);
+    } else if export_format == ExportFormat::Social {
+        // Input 0: a black background the size of the canvas, as long as the
+        // export.
+        let duration = total_frames as f64 / template.scene.fps as f64;
+        let (cw, ch) = ((full_w + 1) & !1, (full_h + 1) & !1);
+        cmd.args([
+            "-f",
+            "lavfi",
+            "-i",
+            &format!(
+                "color=c=black:s={cw}x{ch}:r={}:d={duration:.3}",
+                template.scene.fps
+            ),
+        ]);
     }
     cmd.args([
         "-f",
@@ -270,17 +294,14 @@ pub fn render_video(
         "-i",
         "-",
     ]);
-    if stitch.is_some() {
-        // Composite: footage scaled (letterboxed if aspect differs) to the
-        // overlay canvas, cropped overlay placed at its canvas offset on top.
-        // The overlay pipe runs at scene fps; `overlay` repeats its last frame
-        // between updates, so higher-fps footage keeps its native cadence.
+    if export_format.is_h264() {
+        // Composite: background scaled to the overlay canvas, cropped overlay
+        // placed at its canvas offset on top. The overlay pipe runs at scene
+        // fps; `overlay` repeats its last frame between updates, so
+        // higher-fps footage keeps its native cadence.
         let (cw, ch) = ((full_w + 1) & !1, (full_h + 1) & !1);
         let (ox, oy) = crop.as_ref().map_or((0, 0), |c| (c.x, c.y));
-        let filter = format!(
-            "[0:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,\
-             pad={cw}:{ch}:-1:-1[bg];[bg][1:v]overlay={ox}:{oy}[out]"
-        );
+        let filter = composite_filter(export_format, stitch.is_some(), cw, ch, ox, oy);
         cmd.args([
             "-filter_complex",
             &filter,
@@ -295,7 +316,7 @@ pub fn render_video(
     }
     cmd.args(["-c:v", &encoder.codec])
         .args(encoder_output_args(&encoder.codec));
-    if stitch.is_some() {
+    if export_format.is_h264() {
         cmd.args(stitched_quality_args(
             &encoder.codec,
             full_w,
@@ -643,7 +664,7 @@ pub fn render_video(
     // it must be positioned so it isn't guessed-at in the editor later.
     // Stitched exports bake the placement in, so no sidecar is needed.
     if let Some(c) = crop {
-        if stitch.is_none() {
+        if !export_format.is_h264() {
             write_placement_sidecar(output_path, c, full_w, full_h);
         }
     }
@@ -905,6 +926,35 @@ fn stitched_quality_args(codec: &str, w: u32, h: u32, fps: u32) -> Vec<String> {
     vec!["-b:v".to_string(), bits_per_sec.to_string()]
 }
 
+/// FFmpeg filter graph that puts the cropped overlay (input 1) on the
+/// background (input 0) at canvas size `cw`×`ch`.
+///
+/// Stitched footage is letterboxed so none of it is lost. Social clips fill
+/// the frame instead, cropping the footage to the output's shape, since a
+/// vertical clip with black bars looks broken on a phone. A social clip with
+/// no footage has a black canvas-sized background already.
+fn composite_filter(
+    format: ExportFormat,
+    has_footage: bool,
+    cw: u32,
+    ch: u32,
+    ox: i32,
+    oy: i32,
+) -> String {
+    let overlay = format!("[bg][1:v]overlay={ox}:{oy}[out]");
+    match (format, has_footage) {
+        (ExportFormat::Social, true) => format!(
+            "[0:v]scale={cw}:{ch}:force_original_aspect_ratio=increase,\
+             crop={cw}:{ch},setsar=1[bg];{overlay}"
+        ),
+        (ExportFormat::Social, false) => format!("[0:v]null[bg];{overlay}"),
+        _ => format!(
+            "[0:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,\
+             pad={cw}:{ch}:-1:-1[bg];{overlay}"
+        ),
+    }
+}
+
 /// Select the encoder for the requested export format that this FFmpeg can
 /// actually run.
 ///
@@ -947,7 +997,7 @@ fn select_ffmpeg_encoder(ffmpeg_bin: &str, format: ExportFormat) -> Result<Ffmpe
         }
     };
 
-    if format == ExportFormat::Stitched {
+    if format.is_h264() {
         let should_try_videotoolbox = encoders
             .as_ref()
             .map(|e| e.contains("h264_videotoolbox"))
@@ -1165,6 +1215,9 @@ mod tests {
             ExportFormat::from_str_lossy("stitched"),
             ExportFormat::Stitched
         );
+        assert_eq!(ExportFormat::from_str_lossy("social"), ExportFormat::Social);
+        assert!(ExportFormat::Social.is_h264());
+        assert!(!ExportFormat::ProRes4444.is_h264());
         // Unknown values fall back to the default rather than failing a render.
         assert_eq!(
             ExportFormat::from_str_lossy("bogus"),
@@ -1188,6 +1241,19 @@ mod tests {
             ["-pix_fmt", "yuv420p"]
         );
         assert_eq!(encoder_output_args("libx264"), ["-pix_fmt", "yuv420p"]);
+    }
+
+    #[test]
+    fn composite_filter_fills_social_and_letterboxes_stitched() {
+        let social = composite_filter(ExportFormat::Social, true, 1080, 1920, 10, 20);
+        assert!(social.contains("force_original_aspect_ratio=increase"));
+        assert!(social.contains("crop=1080:1920"));
+        assert!(social.ends_with("[bg][1:v]overlay=10:20[out]"));
+        let plain = composite_filter(ExportFormat::Social, false, 1080, 1920, 0, 0);
+        assert_eq!(plain, "[0:v]null[bg];[bg][1:v]overlay=0:0[out]");
+        let stitched = composite_filter(ExportFormat::Stitched, true, 3840, 2160, 0, 0);
+        assert!(stitched.contains("force_original_aspect_ratio=decrease"));
+        assert!(stitched.contains("pad=3840:2160"));
     }
 
     #[test]

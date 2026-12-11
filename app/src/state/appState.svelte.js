@@ -174,7 +174,8 @@ export function createAppState() {
   )
   // Export format: 'prores' (ProRes 4444, default) or 'qtrle' (QuickTime
   // Animation), both transparent-overlay .mov files; or 'stitched' — an H.264
-  // .mp4 with the overlay composited onto the reference video.
+  // .mp4 with the overlay composited onto the reference video; or 'social' —
+  // a 1080×1920 H.264 .mp4 with the footage (or black) behind the overlay.
   let exportFormat = $state(localStorage.getItem('exportFormat') ?? 'prores')
   // For transparent overlay exports: emit the full canvas (transparent dead
   // space around the overlay, drop-in at 0,0) instead of cropping to the
@@ -498,6 +499,8 @@ export function createAppState() {
 
   function calibrationFormat(format) {
     if (format === 'qtrle' || format === 'stitched') return format
+    // Social clips are H.264 MP4s too, so they share the stitched numbers.
+    if (format === 'social') return 'stitched'
     return 'prores'
   }
 
@@ -575,7 +578,7 @@ export function createAppState() {
     if (renderingVideo || calibratingFormat) return
     // Stitched can't be test-rendered — it would need the source footage too.
     // Its numbers come from real exports instead.
-    if (format === 'stitched') return
+    if (format === 'stitched' || format === 'social') return
     if (!config?.scene || !gpxFilename || activityDuration <= 0) return
     calibratingFormat = calibrationFormat(format)
     try {

@@ -38,9 +38,21 @@ export default async function renderVideo(state) {
   // the same wall-clock span.
   let renderConfig = config
   let stitch = null
-  if (exportFormat === 'stitched') {
-    const video = state.video
-    if (!video?.path || video.missing)
+  const video = state.video
+  const hasFootage = !!video?.path && !video.missing
+  // A social clip puts the footage behind the overlay when the footage covers
+  // the export; otherwise it renders on black.
+  const socialSpan =
+    exportFormat === 'social' && hasFootage
+      ? footageSpan(
+          config.scene,
+          state.timelineDuration,
+          videoStartOnAxis(state.gpxStartTime, video),
+          video.duration,
+        )
+      : null
+  if (exportFormat === 'stitched' || socialSpan) {
+    if (!hasFootage)
       throw new Error('Stitched export needs a video — load one first')
     const videoStart = videoStartOnAxis(state.gpxStartTime, video)
     const span = footageSpan(
@@ -66,7 +78,7 @@ export default async function renderVideo(state) {
   const outputSeconds = exportSeconds(
     renderConfig.scene,
     state.timelineDuration,
-    exportFormat === 'stitched',
+    stitch != null,
   )
 
   state.renderProgress = {
@@ -92,7 +104,9 @@ export default async function renderVideo(state) {
       state.riderWeightKg,
       // Full-frame only applies to transparent overlays; stitched always
       // composites to full canvas, so force it off there.
-      exportFormat === 'stitched' ? false : state.exportFullFrame,
+      exportFormat === 'stitched' || exportFormat === 'social'
+        ? false
+        : state.exportFullFrame,
     )
     const outputPath = startData.output_path
 

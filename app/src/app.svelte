@@ -1,5 +1,5 @@
 <script>
-  import { setContext, onMount } from 'svelte'
+  import { setContext, onMount, tick } from 'svelte'
   import { listen } from '@tauri-apps/api/event'
   import { windowDrag } from './lib/windowDrag.js'
   import { createAppState } from './state/appState.svelte.js'
@@ -115,7 +115,21 @@
           },
         ]
       : []),
+    {
+      value: 'social',
+      label: 'Social clip',
+      container: '.mp4',
+      transparent: false,
+      bestFor: 'Reels, TikTok, Shorts',
+      summary: 'Vertical 1080×1920 video, ready to post.',
+      desc: hasVideoLoaded
+        ? `A vertical 1080×1920 MP4 with ${videoBasename(app.video.path)} filling the frame behind the overlay. Sets the output to 1080×1920. Pairs well with a highlight clip.`
+        : 'A vertical 1080×1920 MP4 with the overlay on black. Sets the output to 1080×1920. Load a video to put your footage behind it.',
+    },
   ])
+
+  // Social clips are 9:16 at 1080p.
+  const SOCIAL_SIZE = { w: 1080, h: 1920 }
 
   // True when the user is in custom-resolution mode. Initialised to true when
   // the persisted dims don't match any preset (e.g. loaded from a prior session).
@@ -542,7 +556,16 @@
     app.exportFormat = format
     // Only the transparent formats carry a sizing choice — don't let a stitched
     // export (always full-frame) clobber the saved overlay preference.
-    if (format !== 'stitched') app.exportFullFrame = fullFrame
+    if (format !== 'stitched' && format !== 'social')
+      app.exportFullFrame = fullFrame
+    if (format === 'social') {
+      // The preset's size. The template switches to its 9:16 layout, if it
+      // has one, before the render reads the config.
+      app.outputWidth = SOCIAL_SIZE.w
+      app.outputHeight = SOCIAL_SIZE.h
+      customResActive = false
+      await tick()
+    }
     if (!hasRenderedOnce) {
       hasRenderedOnce = true
       localStorage.setItem(RENDERED_ONCE_KEY, 'true')
@@ -579,7 +602,7 @@
     return exportSeconds(
       app.config.scene,
       app.timelineDuration,
-      format === 'stitched',
+      format === 'stitched' || (format === 'social' && hasVideoLoaded),
     )
   }
 
@@ -606,12 +629,13 @@
     // instead. ProRes and stitched (H.264) both have solid built-in priors.
     if (!calibration && format === 'qtrle') return null
     const fallbackBps =
-      format === 'stitched'
+      format === 'stitched' || format === 'social'
         ? DEFAULT_STITCHED_BITS_PER_PIXEL_SECOND
         : DEFAULT_BITS_PER_PIXEL_SECOND
+    const social = format === 'social'
     return estimateExportBytes(
-      app.outputWidth,
-      app.outputHeight,
+      social ? SOCIAL_SIZE.w : app.outputWidth,
+      social ? SOCIAL_SIZE.h : app.outputHeight,
       fps,
       duration,
       calibration,
@@ -656,7 +680,7 @@
   // excluded: a test render can't include the source footage, so its numbers
   // only come from real exports.
   function exportTestAvailableFor(format) {
-    if (format === 'stitched') return false
+    if (format === 'stitched' || format === 'social') return false
     if (!app.hasActivity || !app.config?.scene || app.renderingVideo)
       return false
     return (
