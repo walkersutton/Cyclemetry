@@ -13,6 +13,9 @@ export default {
   install: {
     title: "Install",
   },
+  create: {
+    title: "Try in browser",
+  },
   templates: {
     title: "Templates",
   },

@@ -977,6 +977,19 @@ kbd {
   margin-top: 1.5rem;
 }
 
+.home-hero-note {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  margin-top: 0.75rem;
+}
+
+.home-hero-note a {
+  color: var(--color-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .home-section {
   margin-top: 3.5rem;
   scroll-margin-top: 5rem;

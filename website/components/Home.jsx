@@ -1,5 +1,6 @@
 import videos from "../content/videos/videos.json";
 import { VideoGrid } from "./Videos.jsx";
+import { MAX_CLIP_SECONDS as BROWSER_MAX_SECONDS } from "../app/create/lib/background.js";
 
 const FEATURED_VIDEO_COUNT = 6;
 
@@ -28,7 +29,7 @@ const steps = [
   },
   {
     title: "Load your activity",
-    desc: "Open a GPX file from disk, or pull a ride straight from Strava.",
+    desc: "Open the GPX, FIT, or TCX file from your Garmin, Wahoo, or Strava export.",
   },
   {
     title: "Render",
@@ -43,7 +44,7 @@ export function Home() {
         <div className="showcase-hero-kicker">Cycling telemetry overlays</div>
         <h1 className="showcase-hero-title">Your ride, with the numbers.</h1>
         <p className="showcase-hero-desc">
-          Cyclemetry turns your GPX data into overlays synced frame by frame
+          Cyclemetry turns your ride file into overlays synced frame by frame
           with your footage — speed, power, heart rate, cadence, gradient, and a
           live route map.
         </p>
@@ -52,10 +53,15 @@ export function Home() {
             Download free
             {arrow}
           </a>
-          <a className="showcase-button" href="#community">
-            Watch rider videos
+          <a className="showcase-button" href="/create/">
+            Try in your browser
           </a>
         </div>
+        <p className="home-hero-note">
+          The browser version makes clips up to {BROWSER_MAX_SECONDS} seconds
+          right on your device, with nothing to install. Or{" "}
+          <a href="#community">watch rider videos</a> first.
+        </p>
       </div>
 
       <section className="home-section" id="how-it-works">
@@ -107,12 +113,18 @@ export function Home() {
       <div className="showcase-submit-panel">
         <div>
           <h2>Make your first overlay</h2>
-          <p>Free and open source for macOS, Windows, and Linux.</p>
+          <p>
+            Free and open source for macOS, Windows, and Linux, or try it in
+            your browser first.
+          </p>
         </div>
         <div className="showcase-submit-actions">
           <a className="showcase-button showcase-button-primary" href="/install/">
             Download
             {arrow}
+          </a>
+          <a className="showcase-button" href="/create/">
+            Try in your browser
           </a>
           <a className="showcase-button" href="/comparison/">
             Compare tools

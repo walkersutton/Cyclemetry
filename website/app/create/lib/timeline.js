@@ -6,7 +6,9 @@
 // finish early, and when it does its last frame stays on screen.
 
 export const MIN_OVERLAY_SECONDS = 1
-export const MAX_OVERLAY_SECONDS = 30
+// Matches the longest background clip (MAX_CLIP_SECONDS), so a 60-second
+// social clip can carry the overlay end to end.
+export const MAX_OVERLAY_SECONDS = 60
 
 export function buildTimeline(session, clipSeconds, startSeconds) {
   const { fps, frameCount, width, height } = session
