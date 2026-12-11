@@ -52,6 +52,27 @@ function clampOverlay(seconds, ceiling = MAX_OVERLAY_SECONDS) {
   return Math.min(Math.max(seconds, MIN_OVERLAY_SECONDS), ceiling)
 }
 
+/**
+ * The render core picks its parser from the file extension, so the ride has to
+ * land in the wasm filesystem under the right one. Trust the name first, then
+ * sniff: a FIT file carries ".FIT" at bytes 8–11, and TCX is XML that opens a
+ * TrainingCenterDatabase. Anything else is read as GPX.
+ */
+const RIDE_EXTENSIONS = ['gpx', 'fit', 'tcx']
+
+function rideExtension(name, bytes) {
+  const ext = name.split('.').pop()?.toLowerCase()
+  if (RIDE_EXTENSIONS.includes(ext)) return ext
+  if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(8, 12)) === '.FIT') return 'fit'
+  const head = new TextDecoder().decode(bytes.subarray(0, 2048))
+  return head.includes('TrainingCenterDatabase') ? 'tcx' : 'gpx'
+}
+
+function formatClock(seconds) {
+  const s = Math.round(seconds)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
 function formatSize(bytes) {
   return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`
 }
@@ -275,6 +296,7 @@ export default function CreateClient() {
   const [headFrame, setHeadFrame] = useState(0) // the paused playhead; the frame a still exports
   const [gpxName, setGpxName] = useState(null)
   const [bgName, setBgName] = useState(null)
+  const [trimmedFrom, setTrimmedFrom] = useState(null) // full length of a clip we cut to the cap
   const [dropping, setDropping] = useState(false) // a GPX is hovering over the empty stage
   const [status, setStatus] = useState('Starting render engine…')
   const [error, setError] = useState(null)
@@ -549,8 +571,10 @@ export default function CreateClient() {
     setError(null)
     try {
       setStatus('Reading ride…')
-      writeFile(modRef.current, '/ride.gpx', new Uint8Array(await file.arrayBuffer()))
-      gpxPathRef.current = '/ride.gpx'
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const path = `/ride.${rideExtension(file.name, bytes)}`
+      writeFile(modRef.current, path, bytes)
+      gpxPathRef.current = path
       setGpxName(file.name)
       setRevision((r) => r + 1)
     } catch (e) {
@@ -568,6 +592,7 @@ export default function CreateClient() {
       releaseBackground(backgroundRef.current)
       backgroundRef.current = bg
       setBgName(file.name)
+      setTrimmedFrom(bg.kind === 'video' && bg.fullDuration > bg.duration ? bg.fullDuration : null)
 
       if (bg.kind === 'video') {
         // Default: the overlay sweeps the whole ride across the whole clip.
@@ -591,6 +616,7 @@ export default function CreateClient() {
     releaseBackground(backgroundRef.current)
     backgroundRef.current = null
     setBgName(null)
+    setTrimmedFrom(null)
     setClipSeconds(null)
     setStartSeconds(0)
     if (baseTemplateRef.current) setOverlaySeconds(templateSeconds(baseTemplateRef.current))
@@ -718,7 +744,9 @@ export default function CreateClient() {
             </span>
             <span className="empty-text">
               {busy ? status : 'Add your ride'}
-              {!busy && <span className="empty-sub">Drop a GPX file, or tap to choose</span>}
+              {!busy && (
+                <span className="empty-sub">Drop a GPX, FIT, or TCX file, or tap to choose</span>
+              )}
             </span>
           </button>
         )}
@@ -776,8 +804,8 @@ export default function CreateClient() {
       <div className="tiles">
         <UploadTile
           label="Ride data"
-          hint="GPX from Strava, Garmin, Wahoo"
-          accept=".gpx,.fit"
+          hint="GPX, FIT, or TCX from Garmin, Wahoo, Strava"
+          accept=".gpx,.fit,.tcx"
           file={gpxName}
           onPick={onGpxPicked}
           disabled={busy || exporting}
@@ -785,7 +813,7 @@ export default function CreateClient() {
         />
         <UploadTile
           label="Background photo or clip"
-          hint={`Optional — video is trimmed to ${MAX_CLIP_SECONDS}s`}
+          hint={`Optional — clips up to ${MAX_CLIP_SECONDS}s`}
           accept="image/*,video/*"
           file={bgName}
           onPick={onBackgroundPicked}
@@ -793,6 +821,13 @@ export default function CreateClient() {
           disabled={busy || exporting}
         />
       </div>
+
+      {trimmedFrom != null && (
+        <p className="msg msg-warn">
+          Your clip is {formatClock(trimmedFrom)} long, so this uses the first {MAX_CLIP_SECONDS}{' '}
+          seconds. The <a href="/install/">desktop app</a> renders the whole thing.
+        </p>
+      )}
 
       {exporting ? (
         <div className="export">
@@ -851,6 +886,19 @@ export default function CreateClient() {
           Save again · {formatSize(result.size)}
         </a>
       )}
+
+      <aside className="handoff">
+        <div className="handoff-text">
+          <strong>Need more than {MAX_CLIP_SECONDS} seconds?</strong>
+          <span>
+            The desktop app renders full rides at up to 4K, syncs to your footage
+            automatically, and exports ProRes or a transparent overlay.
+          </span>
+        </div>
+        <a className="btn-ghost handoff-cta" href="/install/">
+          Get the desktop app
+        </a>
+      </aside>
     </div>
   )
 }
@@ -1087,6 +1135,27 @@ const css = `
 
 .msg { font-size: 13px; line-height: 1.5; color: #6F6F6F; }
 .msg-error { color: #EF4444; overflow-wrap: anywhere; }
+.msg-warn { color: #A7A7A7; }
+.msg a, .handoff a:not(.btn-ghost) { color: #FAFAFA; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* The way out to the desktop app for anything past the browser's limits. */
+.handoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 10px;
+  background: #121212;
+}
+.handoff-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.45; color: #6F6F6F; }
+.handoff-text strong { color: #FAFAFA; font-weight: 500; }
+.handoff-cta { flex-shrink: 0; text-decoration: none; }
+@media (max-width: 420px) {
+  .handoff { flex-direction: column; align-items: stretch; }
+  .handoff-cta { text-align: center; }
+}
 
 .tiles { display: flex; flex-direction: column; gap: 8px; }
 .tile { background: #1C1C1C; border-radius: 10px; transition: background 150ms ease-out; }
