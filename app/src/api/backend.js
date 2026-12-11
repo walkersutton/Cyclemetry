@@ -540,3 +540,57 @@ export const imageSize = (filename) =>
  * @returns {Promise<void>}
  */
 export const recordGpxOpened = (path) => invoke('record_gpx_opened', { path })
+
+// ─── Intervals.icu ───────────────────────────────────────────────────────────
+
+/**
+ * @typedef {Object} IntervalsStatus
+ * @property {boolean} connected
+ * @property {string|null} athlete - display name when connected
+ */
+
+/**
+ * @typedef {Object} IntervalsActivity
+ * @property {string} id
+ * @property {string} name
+ * @property {string|null} sport_type
+ * @property {number} start_ms
+ * @property {string|null} start_day - athlete-local YYYY-MM-DD
+ * @property {number|null} duration_s
+ * @property {number|null} distance_m
+ * @property {string|null} unavailable - why it can't be imported, if it can't
+ */
+
+/** @returns {Promise<IntervalsStatus>} */
+export const intervalsStatus = () => invoke('intervals_status')
+
+/**
+ * Check a personal API key against intervals.icu and store it on this machine.
+ * @param {string} apiKey
+ * @returns {Promise<IntervalsStatus>}
+ */
+export const intervalsConnect = (apiKey) =>
+  invoke('intervals_connect', { apiKey })
+
+/** Forget the stored API key. @returns {Promise<void>} */
+export const intervalsDisconnect = () => invoke('intervals_disconnect')
+
+/**
+ * One page (10 items) of the athlete's most recent activities, newest first.
+ * @param {number} page - 1-based
+ * @returns {Promise<{items: IntervalsActivity[], has_more: boolean}>}
+ */
+export const intervalsActivities = (page) =>
+  invoke('intervals_activities', { page })
+
+/**
+ * Download an activity's original file into the uploads dir.
+ * @param {IntervalsActivity} a
+ * @returns {Promise<string>} saved filename, loadable via loadSavedActivity
+ */
+export const intervalsImportActivity = (a) =>
+  invoke('intervals_import_activity', {
+    id: a.id,
+    name: a.name,
+    startDay: a.start_day,
+  })

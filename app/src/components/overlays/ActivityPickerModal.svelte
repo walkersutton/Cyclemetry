@@ -2,8 +2,16 @@
   import { getContext, onMount } from 'svelte'
   import WindowDragStrip from './WindowDragStrip.svelte'
   import { open } from '@tauri-apps/plugin-dialog'
+  import { open as openExternal } from '@tauri-apps/plugin-shell'
   import * as backend from '@/api/backend.js'
-  import { X, Trash2, FolderOpen } from 'lucide-svelte'
+  import {
+    X,
+    Trash2,
+    FolderOpen,
+    Activity,
+    ChevronLeft,
+    ChevronRight,
+  } from 'lucide-svelte'
   import Tooltip from '@/components/ui/Tooltip.svelte'
   import { dialogExtensions } from '@/lib/utils.js'
 
@@ -17,9 +25,24 @@
   let opening = $state(false)
   let sortMode = $state('recent')
 
+  // Intervals.icu import: a personal API key (Settings → Developer Settings on
+  // intervals.icu) stored on this machine by the backend. 10 activities per
+  // page so one modal open costs one API request.
+  let intervals = $state({ connected: false, athlete: null })
+  let keyFormOpen = $state(false)
+  let apiKey = $state('')
+  let intervalsConnecting = $state(false)
+  let intervalsActivities = $state([])
+  let intervalsPage = $state(1)
+  let intervalsHasMore = $state(false)
+  let intervalsLoading = $state(false)
+  let intervalsError = $state(null)
+  let importingId = $state(null)
+
   onMount(() => {
     window.addEventListener('keydown', onKeydown)
     refresh()
+    refreshIntervals()
     return () => window.removeEventListener('keydown', onKeydown)
   })
 
@@ -35,6 +58,87 @@
       loadError = e?.message ?? String(e)
     } finally {
       loading = false
+    }
+  }
+
+  async function refreshIntervals() {
+    try {
+      intervals = await backend.intervalsStatus()
+      if (intervals.connected) await loadIntervalsPage(1)
+    } catch {
+      /* status check is best-effort; the connect button still works */
+    }
+  }
+
+  function openKeyForm() {
+    keyFormOpen = true
+    intervalsError = null
+  }
+
+  function closeKeyForm() {
+    keyFormOpen = false
+    apiKey = ''
+    intervalsError = null
+  }
+
+  async function handleIntervalsConnect(e) {
+    e?.preventDefault()
+    if (!apiKey.trim() || intervalsConnecting) return
+    intervalsConnecting = true
+    intervalsError = null
+    try {
+      intervals = await backend.intervalsConnect(apiKey)
+      keyFormOpen = false
+      apiKey = ''
+      await loadIntervalsPage(1)
+    } catch (err) {
+      intervalsError = err?.message ?? String(err)
+    } finally {
+      intervalsConnecting = false
+    }
+  }
+
+  async function handleIntervalsDisconnect() {
+    try {
+      await backend.intervalsDisconnect()
+    } catch (err) {
+      app.errorMessage = `Could not forget the Intervals.icu key: ${err?.message ?? err}`
+      return
+    }
+    intervals = { connected: false, athlete: null }
+    intervalsActivities = []
+    intervalsPage = 1
+    intervalsHasMore = false
+    intervalsError = null
+  }
+
+  async function loadIntervalsPage(page) {
+    intervalsLoading = true
+    intervalsError = null
+    try {
+      const res = await backend.intervalsActivities(page)
+      intervalsActivities = res.items
+      intervalsHasMore = res.has_more
+      intervalsPage = page
+    } catch (err) {
+      intervalsError = err?.message ?? String(err)
+    } finally {
+      intervalsLoading = false
+    }
+  }
+
+  async function handleImportIntervals(a) {
+    if (importingId !== null || a.unavailable) return
+    importingId = a.id
+    try {
+      const filename = await backend.intervalsImportActivity(a)
+      await refresh()
+      await onload({ savedFilename: filename })
+      onclose()
+    } catch (err) {
+      app.errorMessage = `Intervals.icu import failed: ${err?.message ?? err}`
+    } finally {
+      importingId = null
     }
   }
 
@@ -65,6 +169,24 @@
     const h = Math.floor(total / 3600)
     const m = Math.floor((total % 3600) / 60)
     return h > 0 ? `${h}h ${m}m` : `${m}m`
+  }
+
+  function formatDistance(m) {
+    if (!m) return ''
+    return app.units === 'imperial'
+      ? `${(m / 1609.344).toFixed(1)} mi`
+      : `${(m / 1000).toFixed(1)} km`
+  }
+
+  function intervalsMetaLine(a) {
+    if (a.unavailable) return 'Synced from Strava, can’t import'
+    return [
+      formatStart(a.start_ms),
+      formatDuration(a.duration_s),
+      formatDistance(a.distance_m),
+    ]
+      .filter(Boolean)
+      .join(' · ')
   }
 
   function metaLine(a) {
@@ -176,6 +298,20 @@
     >
       <h2 class="text-sm font-semibold text-zinc-100">Choose Activity</h2>
       <div class="flex items-center gap-2">
+        {#if !intervals.connected && !keyFormOpen}
+          <Tooltip
+            content="Import recent rides with your Intervals.icu API key"
+            side="bottom"
+          >
+            <button
+              onclick={openKeyForm}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-zinc-700 bg-zinc-900/70 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:bg-zinc-800/80 hover:text-zinc-100"
+            >
+              <Activity size={12} />
+              Intervals.icu
+            </button>
+          </Tooltip>
+        {/if}
         <Tooltip
           content="Choose a GPX, FIT, or TCX activity file"
           side="bottom"
@@ -307,6 +443,158 @@
           </div>
         {/if}
       </div>
+
+      {#if keyFormOpen && !intervals.connected}
+        <div>
+          <div class="mb-3 flex items-center justify-between">
+            <span
+              class="text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+            >
+              Intervals.icu
+            </span>
+            <button
+              onclick={closeKeyForm}
+              class="cursor-pointer text-[10px] text-zinc-600 transition-colors hover:text-zinc-300"
+            >
+              Cancel
+            </button>
+          </div>
+          <p class="mb-3 text-xs text-zinc-400">
+            Paste your personal API key from Intervals.icu, under Settings →
+            Developer Settings. It's saved on this computer and only sent to
+            intervals.icu.
+            <button
+              type="button"
+              onclick={() => openExternal('https://intervals.icu/settings')}
+              class="cursor-pointer text-zinc-200 underline underline-offset-2 transition-colors hover:text-white"
+            >
+              Open Intervals.icu settings
+            </button>
+          </p>
+          <form
+            class="flex items-center gap-2"
+            onsubmit={handleIntervalsConnect}
+          >
+            <input
+              type="password"
+              bind:value={apiKey}
+              placeholder="API key"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Intervals.icu API key"
+              class="h-8 flex-1 rounded-[6px] border border-zinc-700 bg-zinc-800/60 px-2.5 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-600 hover:border-zinc-500 focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500"
+            />
+            <button
+              type="submit"
+              disabled={!apiKey.trim() || intervalsConnecting}
+              class="inline-flex h-8 cursor-pointer items-center rounded-[6px] border border-primary/70 bg-primary/15 px-3 text-xs font-medium text-zinc-100 transition-colors hover:border-primary hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {intervalsConnecting ? 'Checking…' : 'Connect'}
+            </button>
+          </form>
+          {#if intervalsError}
+            <p class="mt-2 text-xs text-red-400 select-text cursor-text">
+              {intervalsError}
+            </p>
+          {/if}
+        </div>
+      {/if}
+
+      {#if intervals.connected}
+        <div>
+          <div class="mb-3 flex items-center justify-between">
+            <span
+              class="text-[10px] font-medium uppercase tracking-wider text-zinc-500"
+            >
+              Intervals.icu{intervals.athlete ? ` · ${intervals.athlete}` : ''}
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button
+                onclick={() => loadIntervalsPage(intervalsPage - 1)}
+                disabled={intervalsPage <= 1 || intervalsLoading}
+                class="cursor-pointer rounded p-1 text-zinc-500 transition-colors hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Newer activities"
+              >
+                <ChevronLeft size={13} />
+              </button>
+              <span class="text-[10px] tabular-nums text-zinc-500"
+                >Page {intervalsPage}</span
+              >
+              <button
+                onclick={() => loadIntervalsPage(intervalsPage + 1)}
+                disabled={!intervalsHasMore || intervalsLoading}
+                class="cursor-pointer rounded p-1 text-zinc-500 transition-colors hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Older activities"
+              >
+                <ChevronRight size={13} />
+              </button>
+              <button
+                onclick={handleIntervalsDisconnect}
+                class="ml-2 cursor-pointer text-[10px] text-zinc-600 transition-colors hover:text-zinc-300"
+                title="Forget the API key stored on this computer"
+              >
+                Disconnect
+              </button>
+            </div>
+          </div>
+
+          {#if intervalsError}
+            <p class="text-xs text-red-400 select-text cursor-text">
+              {intervalsError}
+            </p>
+          {:else if intervalsLoading}
+            <div class="grid grid-cols-2 gap-2">
+              {#each [1, 2, 3, 4] as i (i)}
+                <div
+                  class="h-14 rounded-lg border border-zinc-800 bg-zinc-800/30 animate-pulse"
+                ></div>
+              {/each}
+            </div>
+          {:else if intervalsActivities.length === 0}
+            <p class="text-xs text-zinc-500">
+              No activities found on Intervals.icu.
+            </p>
+          {:else}
+            <div class="grid grid-cols-2 gap-2">
+              {#each intervalsActivities as a (a.id)}
+                {@const importing = importingId === a.id}
+                <button
+                  onclick={() => handleImportIntervals(a)}
+                  disabled={importingId !== null || !!a.unavailable}
+                  title={a.unavailable ?? undefined}
+                  class="rounded-lg border border-zinc-700 bg-zinc-800/40 overflow-hidden transition-colors flex items-center gap-2.5 text-left px-3 py-2.5 cursor-pointer hover:border-zinc-500 hover:bg-zinc-800/80 disabled:cursor-not-allowed
+                         {importing ? 'border-primary' : ''} {(importingId !==
+                    null &&
+                    !importing) ||
+                  a.unavailable
+                    ? 'opacity-50'
+                    : ''}"
+                >
+                  <span
+                    class="flex h-9 w-9 shrink-0 items-center justify-center {importing
+                      ? 'text-primary'
+                      : 'text-zinc-500'}"
+                    aria-hidden="true"
+                  >
+                    <Activity size={16} />
+                  </span>
+                  <span class="min-w-0">
+                    <span
+                      class="text-xs font-medium text-zinc-100 truncate block"
+                      >{a.name}</span
+                    >
+                    <span
+                      class="text-[10px] text-zinc-500 truncate block mt-0.5"
+                    >
+                      {importing ? 'Importing…' : intervalsMetaLine(a)}
+                    </span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   </div>
 </div>

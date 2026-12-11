@@ -1,4 +1,5 @@
 mod activity;
+mod intervals;
 mod recent;
 mod render;
 
@@ -2717,6 +2718,11 @@ pub fn run() {
             backend_activity_start_time_ms,
             backend_activity_metric_range,
             record_gpx_opened,
+            intervals::intervals_status,
+            intervals::intervals_connect,
+            intervals::intervals_disconnect,
+            intervals::intervals_activities,
+            intervals::intervals_import_activity,
         ])
         .setup(move |app| {
             // Init logging FIRST — if anything below panics/fails, we at least have a log.
