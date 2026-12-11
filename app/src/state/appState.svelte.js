@@ -1,3 +1,4 @@
+import { untrack } from 'svelte'
 import { open } from '@tauri-apps/plugin-dialog'
 import * as backend from '../api/backend.js'
 import {
@@ -15,6 +16,12 @@ import {
 } from '../lib/composites.js'
 import { stripDefaults } from '../lib/stripDefaults.js'
 import { normalizeElementUpdates } from '../lib/templateSchema.js'
+import {
+  activateClosestLayout,
+  addLayoutForAspect,
+  canonicalLayouts,
+  removeVariant,
+} from '../lib/templateVariants.js'
 import {
   offsetForVideoStart,
   wallClockApplicable,
@@ -306,8 +313,34 @@ export function createAppState() {
     localStorage.setItem('renderFpsByFormat', JSON.stringify(renderFpsByFormat))
   })
 
+  // Keep the active layout the one closest to the output's shape, as the
+  // renderer picks it, so the canvas always edits what gets rendered. This is
+  // a view switch, not an edit: no undo step, and the "unsaved changes"
+  // check ignores which layout is active.
+  $effect(() => {
+    const w = outputWidth
+    const h = outputHeight
+    const c = config
+    if (!c?.variants?.length) return
+    const next = activateClosestLayout(c, w, h)
+    if (next !== c) untrack(() => (config = next))
+  })
+
+  // Add a layout for the output's current shape, built from the active one.
+  function addLayoutForOutput() {
+    if (!config?.scene) return
+    commitConfig(addLayoutForAspect(config, outputWidth, outputHeight))
+  }
+
+  function removeLayoutVariant(index) {
+    if (!config?.variants?.[index]) return
+    commitConfig(removeVariant(config, index))
+  }
+
   function templateSnapshot(value) {
-    return value ? JSON.stringify(stripDefaults(toEditorFormat(value))) : null
+    return value
+      ? JSON.stringify(stripDefaults(toEditorFormat(canonicalLayouts(value))))
+      : null
   }
 
   function markPristine() {
@@ -1562,9 +1595,12 @@ export function createAppState() {
         end: currentEnd > currentStart ? currentEnd : activityDuration,
         ...currentClip(),
       }
-      syncOutputToTemplateAspect(loaded.scene)
     }
-    config = loaded
+    // A template with layouts for several shapes opens on the one closest to
+    // the current output; the output then snaps to that layout's shape.
+    const active = activateClosestLayout(loaded, outputWidth, outputHeight)
+    if (active?.scene) syncOutputToTemplateAspect(active.scene)
+    config = active
     loadedTemplateFilename = filename
     selectOnly(null)
     resetHistory()
@@ -1588,6 +1624,8 @@ export function createAppState() {
   }
 
   return {
+    addLayoutForOutput,
+    removeLayoutVariant,
     get config() {
       return config
     },

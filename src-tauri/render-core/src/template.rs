@@ -990,6 +990,12 @@ impl Template {
         mut raw: serde_json::Value,
         target: Option<(u32, u32)>,
     ) -> Result<Self, serde_json::Error> {
+        // Swap in the layout variant whose aspect ratio is closest to the
+        // output before anything else reads the elements.
+        if let Some((tw, th)) = target {
+            apply_aspect_variant(&mut raw, tw, th);
+        }
+
         // Apply scene defaults before deserializing.
         if let Some(scene) = raw.get_mut("scene") {
             if scene.get("fps").is_none() {
@@ -1261,6 +1267,64 @@ fn merge_scene_into_item(scene: &serde_json::Value, item: &mut serde_json::Value
             item_obj.entry(k).or_insert_with(|| v.clone());
         }
     }
+}
+
+/// Aspect-ratio layout variants. A template may carry extra layouts for other
+/// shapes of output, e.g. a 9:16 layout beside its 16:9 one:
+///
+/// ```json
+/// "variants": [{ "width": 2160, "height": 3840, "elements": [ ... ] }]
+/// ```
+///
+/// Each variant is authored at its own `width`×`height`; everything else in
+/// the scene is shared. The top-level layout counts as one more option.
+/// The layout whose aspect ratio is closest to the output (by log ratio, so
+/// 2:1 and 1:2 are equally far from 1:1) replaces the top-level elements and
+/// scene size; the top-level layout wins ties. `variants` is then dropped so
+/// nothing downstream sees it.
+pub fn apply_aspect_variant(raw: &mut serde_json::Value, target_w: u32, target_h: u32) {
+    let Some(variants) = raw.get_mut("variants").map(serde_json::Value::take) else {
+        return;
+    };
+    if let Some(obj) = raw.as_object_mut() {
+        obj.remove("variants");
+    }
+    if target_w == 0 || target_h == 0 {
+        return;
+    }
+    let Some(variants) = variants.as_array() else {
+        return;
+    };
+    let target = (target_w as f64 / target_h as f64).ln();
+    let dims = |v: &serde_json::Value| -> Option<f64> {
+        let w = v.get("width")?.as_f64()?;
+        let h = v.get("height")?.as_f64()?;
+        (w > 0.0 && h > 0.0).then(|| (w / h).ln())
+    };
+    let mut best: Option<(f64, &serde_json::Value)> = None;
+    let mut best_dist = raw
+        .get("scene")
+        .and_then(dims)
+        .map_or(f64::INFINITY, |r| (r - target).abs());
+    for v in variants {
+        if v.get("elements").and_then(|e| e.as_array()).is_none() {
+            continue;
+        }
+        let Some(r) = dims(v) else { continue };
+        let d = (r - target).abs();
+        if d + 1e-9 < best_dist {
+            best_dist = d;
+            best = Some((d, v));
+        }
+    }
+    let Some((_, variant)) = best else { return };
+    let scene = &mut raw["scene"];
+    if !scene.is_object() {
+        *scene = serde_json::json!({});
+    }
+    scene["width"] = variant["width"].clone();
+    scene["height"] = variant["height"].clone();
+    raw["elements"] = variant["elements"].clone();
 }
 
 #[cfg(test)]
@@ -1668,5 +1732,51 @@ mod tests {
         assert!(elev_el.point_label.is_some());
         assert!(elev_el.effective_fill().is_some());
         assert!(elev_el.effective_point_label().is_some());
+    }
+
+    fn variant_template() -> serde_json::Value {
+        serde_json::json!({
+            "scene": { "width": 3840, "height": 2160 },
+            "elements": [{ "type": "label", "id": "wide", "text": "Wide", "x": 100, "y": 100 }],
+            "variants": [
+                {
+                    "width": 2160, "height": 3840,
+                    "elements": [{ "type": "label", "id": "tall", "text": "Tall", "x": 200, "y": 400 }]
+                },
+                {
+                    "width": 2160, "height": 2160,
+                    "elements": [{ "type": "label", "id": "square", "text": "Square", "x": 50, "y": 50 }]
+                }
+            ]
+        })
+    }
+
+    fn first_id(t: &Template) -> String {
+        match &t.elements[0] {
+            Element::Label(l) => l.id.clone(),
+            other => panic!("unexpected element {other:?}"),
+        }
+    }
+
+    #[test]
+    fn aspect_variant_picks_the_closest_layout() {
+        let tall = Template::from_value_scaled(variant_template(), Some((1080, 1920))).unwrap();
+        assert_eq!(first_id(&tall), "tall");
+        assert_eq!((tall.scene.width, tall.scene.height), (1080, 1920));
+
+        let square = Template::from_value_scaled(variant_template(), Some((1080, 1080))).unwrap();
+        assert_eq!(first_id(&square), "square");
+
+        let wide = Template::from_value_scaled(variant_template(), Some((1920, 1080))).unwrap();
+        assert_eq!(first_id(&wide), "wide");
+        // 4:5 is closer to 1:1 than to 9:16.
+        let portrait = Template::from_value_scaled(variant_template(), Some((1080, 1350))).unwrap();
+        assert_eq!(first_id(&portrait), "square");
+    }
+
+    #[test]
+    fn aspect_variant_is_ignored_without_a_target() {
+        let t = Template::from_value_scaled(variant_template(), None).unwrap();
+        assert_eq!(first_id(&t), "wide");
     }
 }

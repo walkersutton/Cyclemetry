@@ -89,5 +89,13 @@ export function stripDefaults(config) {
     ...config,
     scene: stripSceneDefaults(config.scene),
     elements: (config.elements ?? []).map(stripObj),
+    ...(Array.isArray(config.variants) && config.variants.length > 0
+      ? {
+          variants: config.variants.map((v) => ({
+            ...v,
+            elements: (v.elements ?? []).map(stripObj),
+          })),
+        }
+      : {}),
   }
 }

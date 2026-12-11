@@ -6,6 +6,7 @@
     exportSeconds,
     moveClipEdge,
   } from '@/lib/highlightClip.js'
+  import { aspectLabel, sameAspect } from '@/lib/templateVariants.js'
   import { ChevronDown, Plus, X } from 'lucide-svelte'
   import ElementList from '../panels/ElementList.svelte'
   import OpacityControl from '../ui/OpacityControl.svelte'
@@ -126,6 +127,20 @@
     clip && app.config?.scene
       ? exportSeconds(app.config.scene, app.timelineDuration)
       : 0,
+  )
+
+  // ── Layouts per output shape (template variants) ────────────────────────
+  let outputShape = $derived(aspectLabel(app.outputWidth, app.outputHeight))
+  let activeShape = $derived(
+    aspectLabel(app.config?.scene?.width, app.config?.scene?.height),
+  )
+  let layoutFitsOutput = $derived(
+    sameAspect(
+      app.config?.scene?.width,
+      app.config?.scene?.height,
+      app.outputWidth,
+      app.outputHeight,
+    ),
   )
 
   let timelineError = $derived.by(() => {
@@ -582,6 +597,49 @@
               options={fontOpts()}
               onchange={onSceneFont}
             />
+          </div>
+
+          <!-- Layouts: one per output shape. The one closest to the output is
+               active and edited on the canvas; the others are kept for when
+               the output changes shape. -->
+          <div class="space-y-1.5">
+            <span class="text-[11px] text-zinc-500">Layouts</span>
+            <div class="flex flex-wrap gap-1.5">
+              <span
+                class="h-6 rounded-[6px] bg-[var(--panel2)] px-2 text-[10px] leading-6 text-foreground ring-1 ring-primary/60"
+                title="The layout you're editing">{activeShape}</span
+              >
+              {#each app.config.variants ?? [] as v, i (i)}
+                <span
+                  class="flex h-6 items-center gap-1 rounded-[6px] bg-[var(--panel2)] pl-2 pr-1 text-[10px] text-zinc-400"
+                  >{aspectLabel(v.width, v.height)}
+                  <button
+                    type="button"
+                    title="Remove this layout"
+                    aria-label="Remove the {aspectLabel(
+                      v.width,
+                      v.height,
+                    )} layout"
+                    onclick={() => app.removeLayoutVariant(i)}
+                    class="cursor-pointer rounded-sm p-0.5 text-zinc-600 hover:text-foreground transition-colors duration-[150ms]"
+                    ><X size={10} /></button
+                  ></span
+                >
+              {/each}
+            </div>
+            {#if !layoutFitsOutput && outputShape}
+              <button
+                type="button"
+                onclick={() => app.addLayoutForOutput()}
+                class="h-7 w-full rounded-[6px] bg-[var(--panel2)] px-2 text-[11px] text-zinc-300
+                   hover:text-foreground cursor-pointer transition-colors duration-[150ms]"
+                >Make a {outputShape} layout</button
+              >
+              <p class="text-[10px] text-zinc-600">
+                The output is {outputShape} but this layout is {activeShape}. A
+                separate layout lets you arrange the overlay for that shape.
+              </p>
+            {/if}
           </div>
 
           <div class="space-y-1">
