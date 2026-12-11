@@ -1,0 +1,322 @@
+{
+  "scene": {
+    "width": 2160,
+    "height": 3840,
+    "fps": 30,
+    "font": "BebasNeue-Regular.ttf",
+    "color": "#ffffff",
+    "vars": {
+      "primary": "#ffffff",
+      "accent": "#DC143C",
+      "muted": "#ffffffb0"
+    },
+    "editor": {
+      "groups": [
+        {
+          "composite": true,
+          "id": "group-speed",
+          "name": "Speed",
+          "element_ids": [
+            "rect-speed",
+            "label-speed",
+            "value-speed",
+            "meter-speed",
+            "label-speed-unit"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-power",
+          "name": "Power",
+          "element_ids": [
+            "rect-power",
+            "label-power",
+            "value-power",
+            "meter-power",
+            "label-power-unit"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-heartrate",
+          "name": "Heart rate",
+          "element_ids": [
+            "rect-heartrate",
+            "label-heartrate",
+            "value-heartrate",
+            "meter-heartrate",
+            "label-heartrate-unit"
+          ]
+        }
+      ]
+    }
+  },
+  "elements": [
+    {
+      "type": "rect",
+      "id": "rect-route",
+      "x": 120,
+      "y": 1160,
+      "width": 1920,
+      "height": 900,
+      "color": "#000000",
+      "fill_opacity": 0.45,
+      "radius": 36
+    },
+    {
+      "type": "plot",
+      "id": "plot-course",
+      "value": "course",
+      "x": 160,
+      "y": 1200,
+      "width": 820,
+      "height": 820,
+      "color": "$primary",
+      "opacity": 0.8,
+      "margin": 0.08,
+      "line": {
+        "width": 9
+      },
+      "point": {
+        "color": "$accent",
+        "edge_color": "#ffffff",
+        "edge_width": 9,
+        "weight": 800
+      }
+    },
+    {
+      "type": "plot",
+      "id": "plot-elevation",
+      "value": "elevation",
+      "x": 1020,
+      "y": 1520,
+      "width": 980,
+      "height": 440,
+      "color": "$primary",
+      "margin": 0.06,
+      "line": {
+        "width": 7
+      },
+      "fill": {
+        "opacity": 0.35
+      },
+      "point": {
+        "color": "$accent",
+        "edge_color": "#ffffff",
+        "edge_width": 7,
+        "weight": 600
+      }
+    },
+    {
+      "type": "value",
+      "id": "value-elevation",
+      "value": "elevation",
+      "x": 1980,
+      "y": 1380,
+      "font_size": 150,
+      "color": "$primary",
+      "text_align": "right",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "label",
+      "id": "label-elevation",
+      "unit_of": "elevation",
+      "x": 1980,
+      "y": 1460,
+      "font_size": 64,
+      "color": "$muted",
+      "text_align": "right",
+      "font": "rajdhani-bold.ttf"
+    },
+    {
+      "type": "rect",
+      "id": "rect-speed",
+      "x": 120,
+      "y": 2120,
+      "width": 1100,
+      "height": 330,
+      "color": "#000000",
+      "fill_opacity": 0.45,
+      "radius": 36
+    },
+    {
+      "type": "label",
+      "id": "label-speed",
+      "text": "SPEED",
+      "x": 180,
+      "y": 2215,
+      "font_size": 72,
+      "color": "$muted",
+      "font": "rajdhani-bold.ttf"
+    },
+    {
+      "type": "label",
+      "id": "label-speed-unit",
+      "x": 1160,
+      "y": 2215,
+      "font_size": 72,
+      "color": "$muted",
+      "text_align": "right",
+      "font": "rajdhani-bold.ttf",
+      "unit_of": "speed"
+    },
+    {
+      "type": "value",
+      "id": "value-speed",
+      "value": "speed",
+      "x": 180,
+      "y": 2410,
+      "font_size": 210,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "meter",
+      "id": "meter-speed",
+      "value": "speed",
+      "x": 640,
+      "y": 2320,
+      "width": 520,
+      "height": 60,
+      "direction": "right",
+      "segments": 14,
+      "gap": 10,
+      "min": "min",
+      "max": "max",
+      "gradient": [
+        "#74a7fe",
+        "#b1dd8c"
+      ],
+      "background": "$primary",
+      "background_opacity": 0.15,
+      "fill_opacity": 1
+    },
+    {
+      "type": "rect",
+      "id": "rect-power",
+      "x": 120,
+      "y": 2490,
+      "width": 1100,
+      "height": 330,
+      "color": "#000000",
+      "fill_opacity": 0.45,
+      "radius": 36
+    },
+    {
+      "type": "label",
+      "id": "label-power",
+      "text": "POWER",
+      "x": 180,
+      "y": 2585,
+      "font_size": 72,
+      "color": "$muted",
+      "font": "rajdhani-bold.ttf"
+    },
+    {
+      "type": "label",
+      "id": "label-power-unit",
+      "x": 1160,
+      "y": 2585,
+      "font_size": 72,
+      "color": "$muted",
+      "text_align": "right",
+      "font": "rajdhani-bold.ttf",
+      "text": "W"
+    },
+    {
+      "type": "value",
+      "id": "value-power",
+      "value": "power",
+      "x": 180,
+      "y": 2780,
+      "font_size": 210,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "meter",
+      "id": "meter-power",
+      "value": "power",
+      "x": 640,
+      "y": 2690,
+      "width": 520,
+      "height": 60,
+      "direction": "right",
+      "segments": 14,
+      "gap": 10,
+      "min": "min",
+      "max": "max",
+      "gradient": [
+        "#fa8754",
+        "#ffe767"
+      ],
+      "background": "$primary",
+      "background_opacity": 0.15,
+      "fill_opacity": 1
+    },
+    {
+      "type": "rect",
+      "id": "rect-heartrate",
+      "x": 120,
+      "y": 2860,
+      "width": 1100,
+      "height": 330,
+      "color": "#000000",
+      "fill_opacity": 0.45,
+      "radius": 36
+    },
+    {
+      "type": "label",
+      "id": "label-heartrate",
+      "text": "HEART RATE",
+      "x": 180,
+      "y": 2955,
+      "font_size": 72,
+      "color": "$muted",
+      "font": "rajdhani-bold.ttf"
+    },
+    {
+      "type": "label",
+      "id": "label-heartrate-unit",
+      "x": 1160,
+      "y": 2955,
+      "font_size": 72,
+      "color": "$muted",
+      "text_align": "right",
+      "font": "rajdhani-bold.ttf",
+      "text": "BPM"
+    },
+    {
+      "type": "value",
+      "id": "value-heartrate",
+      "value": "heartrate",
+      "x": 180,
+      "y": 3150,
+      "font_size": 210,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "meter",
+      "id": "meter-heartrate",
+      "value": "heartrate",
+      "x": 640,
+      "y": 3060,
+      "width": 520,
+      "height": 60,
+      "direction": "right",
+      "segments": 14,
+      "gap": 10,
+      "min": "min",
+      "max": "max",
+      "gradient": [
+        "#53d5fd",
+        "#d357fe"
+      ],
+      "background": "$primary",
+      "background_opacity": 0.15,
+      "fill_opacity": 1
+    }
+  ]
+}

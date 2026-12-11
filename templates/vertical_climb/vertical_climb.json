@@ -1,0 +1,221 @@
+{
+  "scene": {
+    "width": 2160,
+    "height": 3840,
+    "fps": 30,
+    "font": "BebasNeue-Regular.ttf",
+    "color": "#ffffff",
+    "vars": {
+      "primary": "#ffffff",
+      "accent": "#ff4d3d",
+      "muted": "#ffffffa0"
+    },
+    "editor": {
+      "groups": [
+        {
+          "composite": true,
+          "id": "group-speed",
+          "name": "Speed",
+          "element_ids": [
+            "value-speed",
+            "label-speed"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-power",
+          "name": "Power",
+          "element_ids": [
+            "value-power",
+            "label-power"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-hr",
+          "name": "Heart rate",
+          "element_ids": [
+            "value-heartrate",
+            "label-heartrate"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-grade",
+          "name": "Gradient",
+          "element_ids": [
+            "value-gradient",
+            "label-gradient"
+          ]
+        },
+        {
+          "composite": true,
+          "id": "group-to-go",
+          "name": "To go",
+          "element_ids": [
+            "value-to-go",
+            "label-to-go",
+            "label-to-go-unit"
+          ]
+        }
+      ]
+    }
+  },
+  "elements": [
+    {
+      "type": "plot",
+      "id": "plot-course",
+      "value": "course",
+      "x": 140,
+      "y": 300,
+      "width": 760,
+      "height": 760,
+      "color": "$primary",
+      "opacity": 0.75,
+      "margin": 0.08,
+      "line": {
+        "width": 10
+      },
+      "point": {
+        "color": "$accent",
+        "edge_color": "#ffffff",
+        "edge_width": 10,
+        "weight": 900
+      }
+    },
+    {
+      "type": "label",
+      "id": "label-to-go",
+      "text": "TO GO",
+      "x": 2020,
+      "y": 390,
+      "font_size": 90,
+      "color": "$muted",
+      "text_align": "right"
+    },
+    {
+      "type": "value",
+      "id": "value-to-go",
+      "value": "distance",
+      "distance_reference": "overlay_end",
+      "x": 2020,
+      "y": 600,
+      "font_size": 230,
+      "color": "$primary",
+      "text_align": "right",
+      "decimal_rounding": 1
+    },
+    {
+      "type": "label",
+      "id": "label-to-go-unit",
+      "unit_of": "distance",
+      "x": 2020,
+      "y": 700,
+      "font_size": 90,
+      "color": "$muted",
+      "text_align": "right"
+    },
+    {
+      "type": "value",
+      "id": "value-speed",
+      "value": "speed",
+      "x": 140,
+      "y": 2160,
+      "font_size": 420,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "label",
+      "id": "label-speed",
+      "unit_of": "speed",
+      "x": 150,
+      "y": 2280,
+      "font_size": 100,
+      "color": "$muted"
+    },
+    {
+      "type": "value",
+      "id": "value-gradient",
+      "value": "gradient",
+      "x": 2020,
+      "y": 2160,
+      "font_size": 300,
+      "color": "$accent",
+      "text_align": "right",
+      "decimal_rounding": 0,
+      "suffix": "%"
+    },
+    {
+      "type": "label",
+      "id": "label-gradient",
+      "text": "GRADE",
+      "x": 2020,
+      "y": 2280,
+      "font_size": 100,
+      "color": "$muted",
+      "text_align": "right"
+    },
+    {
+      "type": "value",
+      "id": "value-power",
+      "value": "power",
+      "x": 140,
+      "y": 2580,
+      "font_size": 230,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "label",
+      "id": "label-power",
+      "text": "WATTS",
+      "x": 150,
+      "y": 2680,
+      "font_size": 80,
+      "color": "$muted"
+    },
+    {
+      "type": "value",
+      "id": "value-heartrate",
+      "value": "heartrate",
+      "x": 1150,
+      "y": 2580,
+      "font_size": 230,
+      "color": "$primary",
+      "decimal_rounding": 0
+    },
+    {
+      "type": "label",
+      "id": "label-heartrate",
+      "text": "BPM",
+      "x": 1160,
+      "y": 2680,
+      "font_size": 80,
+      "color": "$muted"
+    },
+    {
+      "type": "plot",
+      "id": "plot-elevation",
+      "value": "elevation",
+      "x": 0,
+      "y": 2760,
+      "width": 2160,
+      "height": 420,
+      "color": "$primary",
+      "margin": 0.06,
+      "line": {
+        "width": 8
+      },
+      "fill": {
+        "opacity": 0.35
+      },
+      "point": {
+        "color": "$accent",
+        "edge_color": "#ffffff",
+        "edge_width": 8,
+        "weight": 700
+      }
+    }
+  ]
+}

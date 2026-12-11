@@ -13,6 +13,8 @@ Community templates are browsable and installable directly from within Cyclemetr
 | **NorCal** | ![NorCal](norcal/preview.jpg) |
 | **Safa** | ![Safa](safa/preview.jpg) |
 | **Strava** | ![Strava](strava/preview.jpg) |
+| **Vertical Climb** | ![Vertical Climb](vertical_climb/preview.jpg) |
+| **Vertical Stack** | ![Vertical Stack](vertical_stack/preview.jpg) |
 | **Will** | ![Will](will/preview.jpg) |
 
 <!-- SHOWCASE_END -->

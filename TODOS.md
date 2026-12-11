@@ -10,11 +10,10 @@
 
 - [x] **Move overlay trim ears to the bottom timeline.** The left sidebar already has draggable handles for `scene.start` / `scene.end`; move or duplicate that interaction on the bottom playback timeline so users can trim the overlay window where they scrub. The ears should bracket the overlay window within the full activity range, similar to the distance-reference dot, and keep the sidebar inputs in sync.
 
-- [ ] **Aspect-ratio template variants.** Non-16:9 output now retargets the
-  canvas and uniformly height-scales the authored template, so elements
-  authored for 16:9 can fall off the sides on portrait/square (accepted for
-  now). Future: let community templates ship per-aspect-ratio layout variants
-  (e.g. 16:9 / 9:16 / 1:1) and pick the closest variant for the chosen output.
+- [x] **Aspect-ratio template variants.** Templates can ship extra layouts
+  under `variants` ([{ width, height, elements }]); the renderer and the
+  editor use the layout closest to the output's shape, and the Scene section
+  can make a layout for the current output shape.
 
 - [x] **Composite elements.** A "composite" is a first-class UI concept that wraps a `scene.editor.groups` group behind a simpler interface. The user sees one thing (e.g. "Speed gauge") instead of the 2–3 raw elements that make it up.
   - **Architecture (decided 2026-06): composites are built on the anchor primitive, not a new Rust element type.** Anchoring is the mechanism — `anchor: { target, point, self_point, offset_x, offset_y }` on label/value/rect/image pins an element to a point on a box element (plot/meter/gauge/rect/image), resolved by `Template::resolve_anchors()` before every render/preview/measure, with `vertical_align` keeping text optically centered as values change per frame. A composite is then just authoring sugar: a group whose members ship with anchors pre-wired. This avoids a combinatorial set of bespoke Rust composite variants and makes "expand" nearly a no-op (it already IS elements).

@@ -74,6 +74,22 @@
     "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/strava/strava.json"
   },
   {
+    "name": "vertical_climb",
+    "displayName": "Vertical Climb",
+    "design": null,
+    "previewUrl": "/templates/vertical_climb/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/vertical_climb",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/vertical_climb/vertical_climb.json"
+  },
+  {
+    "name": "vertical_stack",
+    "displayName": "Vertical Stack",
+    "design": null,
+    "previewUrl": "/templates/vertical_stack/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/vertical_stack",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/vertical_stack/vertical_stack.json"
+  },
+  {
     "name": "will",
     "displayName": "Will",
     "design": {
