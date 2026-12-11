@@ -111,6 +111,19 @@ pub struct SceneConfig {
     /// Absent = real time (output length equals the window). Ignored on
     /// stitched exports, where the footage can't be sped up to match.
     pub target_duration: Option<f64>,
+    /// Highlight clip: ride time (seconds from activity start) where the
+    /// exported video begins. Unlike `start`, it doesn't trim what the
+    /// charts show — maps, elevation profiles and other plots keep drawing
+    /// the whole `start`..`end` window, and the rider's marker moves through
+    /// it. Only frames inside the clip are rendered and encoded, so a two
+    /// minute highlight of a six hour ride keeps its full-ride context.
+    /// Absent = the clip starts with the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_start: Option<f64>,
+    /// Highlight clip end, in ride time; see `clip_start`. Absent = the clip
+    /// runs to the end of the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_end: Option<f64>,
     #[serde(default, deserialize_with = "deserialize_flexible_opt")]
     pub decimal_rounding: Option<i32>,
     pub color: Option<String>,

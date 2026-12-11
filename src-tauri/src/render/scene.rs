@@ -159,7 +159,20 @@ pub fn render_video(
         activity.data_len()
     );
 
-    let total_frames = activity.data_len();
+    // Highlight clip: the activity above spans the whole `start`..`end`
+    // window so the charts keep their full-ride context; only the frames
+    // inside `clip_start`..`clip_end` are rendered and encoded.
+    let frames = activity.clip_frame_range(template.scene.clip_start, template.scene.clip_end)?;
+    let first_frame = frames.start;
+    let total_frames = frames.len();
+    if total_frames != activity.data_len() {
+        log::info!(
+            "render_video: highlight clip — frames {}..{} of {}",
+            frames.start,
+            frames.end,
+            activity.data_len()
+        );
+    }
     progress
         .total_frames
         .store(total_frames as u64, Ordering::Relaxed);
@@ -190,6 +203,7 @@ pub fn render_video(
             &activity,
             template,
             fonts_dir,
+            frames.clone(),
             Some(&progress.cancelled),
         )
     };
@@ -370,7 +384,16 @@ pub fn render_video(
                 let t0 = Instant::now();
                 let frames: Vec<Vec<u8>> = (sent..chunk_end)
                     .into_par_iter()
-                    .map(|i| render_frame(i, &cache, &activity, template, crop.as_ref(), None))
+                    .map(|i| {
+                        render_frame(
+                            first_frame + i,
+                            &cache,
+                            &activity,
+                            template,
+                            crop.as_ref(),
+                            None,
+                        )
+                    })
                     .collect();
                 let render_elapsed = t0.elapsed();
                 total_render += render_elapsed;

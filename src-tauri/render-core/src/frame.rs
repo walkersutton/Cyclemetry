@@ -1502,7 +1502,8 @@ fn render_view(
     pixels
 }
 
-/// Union bounding box of every element that is ever drawn, across all frames.
+/// Union bounding box of every element that is ever drawn, across `frames`
+/// (the frames that will be exported — all of them, or a highlight clip's).
 ///
 /// Static elements (plots/labels) are measured once; dynamic elements (value
 /// text changes width frame-to-frame) are measured at every frame (cheap: one
@@ -1514,6 +1515,7 @@ pub fn compute_crop_rect(
     activity: &Activity,
     template: &Template,
     fonts_dir: &str,
+    frames: std::ops::Range<usize>,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<CropRect> {
     let fw = template.scene.width as f32;
@@ -1552,10 +1554,12 @@ pub fn compute_crop_rect(
     };
 
     let n = activity.data_len();
+    let frames = frames.start.min(n)..frames.end.min(n);
+    let first = frames.start;
     for el in &template.elements {
         let ov = el.as_overlay();
         if ov.is_dynamic() {
-            for i in 0..n {
+            for i in frames.clone() {
                 if i % 1024 == 0
                     && cancelled
                         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
@@ -1567,7 +1571,7 @@ pub fn compute_crop_rect(
                     acc(x0, y0, x1, y1);
                 }
             }
-        } else if let Some((x0, y0, x1, y1)) = ov.crop_extent(&ctx, 0) {
+        } else if let Some((x0, y0, x1, y1)) = ov.crop_extent(&ctx, first) {
             acc(x0, y0, x1, y1);
         }
     }

@@ -380,6 +380,13 @@ pub struct Activity {
     pub total_activity_distance: f64,
     /// Total elapsed seconds of the full activity before any trim.
     pub total_activity_elapsed: f64,
+    /// Ride time (seconds from the activity start) of the first resampled
+    /// frame — the clamped `scene.start` of the window this activity was
+    /// sampled for. 0 for an unsampled activity. `elapsed_seconds` is
+    /// relative to it, so `window_start + elapsed_seconds[i]` is frame `i`'s
+    /// ride time; [`Activity::clip_frame_range`] uses that to find a
+    /// highlight clip's frames.
+    pub window_start: f64,
     /// Unix millis of the first recorded sample, or `None` for sources without
     /// timestamps (some screen-recorded TCX, manually authored GPX). Used by
     /// the alignment timeline to map activity time → wall-clock for matching
@@ -1338,6 +1345,7 @@ impl Activity {
             total_activity_distance: self.total_activity_distance,
             total_activity_elapsed: self.total_activity_elapsed,
             start_time_ms: self.start_time_ms.map(|ms| ms + (start * 1000.0) as i64),
+            window_start: start,
             valid_attributes: self.valid_attributes.clone(),
             // Whole-ride totals survive the trim; overlay totals are recomputed
             // from the trimmed series below.
@@ -1424,6 +1432,57 @@ impl Activity {
         out.session_total_calories = None;
         out.overlay_summary = out.compute_summary();
         Ok(out)
+    }
+
+    /// Frames of this (resampled) activity that fall inside a highlight clip,
+    /// given as ride times from the activity start (`scene.clip_start` /
+    /// `scene.clip_end`). A frame is in the clip when its ride time `t`
+    /// satisfies `clip_start <= t < clip_end`; either bound may be absent,
+    /// meaning the edge of the window. The charts keep the whole window — only
+    /// the frames that get rendered narrow.
+    ///
+    /// Returns every frame when no clip is set, and an error when the clip
+    /// doesn't overlap the window at all (nothing would be exported).
+    pub fn clip_frame_range(
+        &self,
+        clip_start: Option<f64>,
+        clip_end: Option<f64>,
+    ) -> Result<std::ops::Range<usize>, String> {
+        let n = self.data_len();
+        if (clip_start.is_none() && clip_end.is_none()) || n == 0 {
+            return Ok(0..n);
+        }
+        if let (Some(a), Some(b)) = (clip_start, clip_end)
+            && !(b > a)
+        {
+            return Err(format!(
+                "Highlight clip start ({a:.0}s) must be before its end ({b:.0}s)"
+            ));
+        }
+        // Without a ride-time axis (synthetic preview data) there's nothing to
+        // map the clip onto; fall back to the whole window.
+        if self.elapsed_seconds.len() != n {
+            return Ok(0..n);
+        }
+        // Half a millisecond of slack so a clip bound that lands exactly on a
+        // frame's time (the common case: whole seconds at an integer fps)
+        // isn't lost to floating-point noise in `start + k / fps`.
+        const EPS: f64 = 5e-4;
+        let first = clip_start.map_or(0, |a| {
+            let rel = a - self.window_start;
+            self.elapsed_seconds.partition_point(|&t| t < rel - EPS)
+        });
+        let last = clip_end.map_or(n, |b| {
+            let rel = b - self.window_start;
+            self.elapsed_seconds.partition_point(|&t| t < rel - EPS)
+        });
+        if last <= first {
+            return Err(
+                "The highlight clip is outside the overlay range. Move the clip inside the range, or turn it off."
+                    .to_string(),
+            );
+        }
+        Ok(first..last)
     }
 
     fn wall_clock_gap_threshold(&self) -> f64 {
@@ -2236,6 +2295,8 @@ mod tests {
             start: Some(start),
             end: Some(end),
             target_duration: None,
+            clip_start: None,
+            clip_end: None,
             decimal_rounding: None,
             color: None,
             opacity: None,
@@ -3443,6 +3504,68 @@ mod tests {
         assert!((out.elapsed_seconds.last().copied().unwrap() - 100.0).abs() < 1e-6);
         // Distance sweeps the whole ride too.
         assert!((out.distance.last().copied().unwrap() - 1000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn clip_frame_range_selects_frames_inside_the_clip() {
+        // 100 s ride (100 m/10 s, see linear_activity), window 10..90 at 2 fps.
+        let a = linear_activity(100.0, 101);
+        let scene = wall_clock_scene(10.0, 90.0, 2);
+        let out = a.sample_for_scene(&scene, false).unwrap();
+        assert_eq!(out.data_len(), 160);
+        assert!((out.window_start - 10.0).abs() < 1e-9);
+
+        // No clip: every frame.
+        assert_eq!(out.clip_frame_range(None, None).unwrap(), 0..160);
+
+        // Clip 30..40 s of ride time = 10 s · 2 fps = 20 frames, starting at
+        // (30 - 10) · 2 = frame 40.
+        let r = out.clip_frame_range(Some(30.0), Some(40.0)).unwrap();
+        assert_eq!(r, 40..60);
+        // The first clip frame reads the ride at 30 s…
+        assert!((out.window_start + out.elapsed_seconds[r.start] - 30.0).abs() < 1e-9);
+        // …while the charts still see the whole window: the per-frame series
+        // (what plots draw) still spans 10..90 s.
+        assert!((out.distance.first().unwrap() - 100.0).abs() < 1e-6);
+        assert!(*out.distance.last().unwrap() > 890.0);
+
+        // Open-ended bounds run to the window's edges.
+        assert_eq!(out.clip_frame_range(Some(80.0), None).unwrap(), 140..160);
+        assert_eq!(out.clip_frame_range(None, Some(20.0)).unwrap(), 0..20);
+        // A clip hanging over the window's edges is cut to it.
+        assert_eq!(out.clip_frame_range(Some(0.0), Some(15.0)).unwrap(), 0..10);
+    }
+
+    #[test]
+    fn clip_frame_range_rejects_empty_or_outside_clips() {
+        let a = linear_activity(100.0, 101);
+        let out = a
+            .sample_for_scene(&wall_clock_scene(10.0, 90.0, 2), false)
+            .unwrap();
+        assert!(out.clip_frame_range(Some(40.0), Some(30.0)).is_err());
+        assert!(out.clip_frame_range(Some(30.0), Some(30.0)).is_err());
+        // Entirely after the window.
+        assert!(out.clip_frame_range(Some(95.0), Some(99.0)).is_err());
+        // Entirely before it.
+        assert!(out.clip_frame_range(Some(0.0), Some(5.0)).is_err());
+    }
+
+    #[test]
+    fn clip_frame_range_works_inside_a_time_lapse() {
+        // Time-lapse of 0..100 s into 5 s at 10 fps = 50 frames spread evenly
+        // across the ride; the clip picks the frames whose ride time is in it.
+        let a = linear_activity(100.0, 101);
+        let mut scene = wall_clock_scene(0.0, 100.0, 10);
+        scene.target_duration = Some(5.0);
+        let out = a.sample_for_scene(&scene, false).unwrap();
+        let r = out.clip_frame_range(Some(50.0), Some(100.0)).unwrap();
+        assert!(!r.is_empty());
+        for i in r.clone() {
+            let t = out.window_start + out.elapsed_seconds[i];
+            assert!((50.0..100.0).contains(&t), "frame {i} at {t}s");
+        }
+        // Roughly half the frames.
+        assert!((23..=27).contains(&r.len()), "{r:?}");
     }
 
     #[test]
