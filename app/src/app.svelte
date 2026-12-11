@@ -50,6 +50,7 @@
     TOOLTIP_DELAY,
   } from './lib/utils.js'
   import { wallClockDeltaSec } from './lib/videoAlignment.js'
+  import { exportSeconds } from './lib/highlightClip.js'
 
   // ── State ──────────────────────────────────────────────────────────────────
   const app = createAppState()
@@ -573,12 +574,13 @@
   // (scene.target_duration) compresses the whole window into that many seconds;
   // stitched exports ignore it (the footage can't be sped up to match, mirroring
   // the Rust guard), so they use the real window length.
+  // A highlight clip exports only its share of that.
   function outputDurationFor(format) {
-    const start = app.config.scene.start ?? 0
-    const end = app.config.scene.end ?? app.timelineDuration
-    const window = end - start
-    const td = app.config.scene.target_duration
-    return format !== 'stitched' && td > 0 ? td : window
+    return exportSeconds(
+      app.config.scene,
+      app.timelineDuration,
+      format === 'stitched',
+    )
   }
 
   function renderEstimateSecsFor(format) {

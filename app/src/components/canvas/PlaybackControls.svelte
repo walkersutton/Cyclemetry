@@ -34,6 +34,10 @@
     // bar with two handles: race start (green) and race finish (checkered).
     lapGate = null,
     onlapgatechange,
+    // Highlight clip: { start, end } in ride seconds, or null. Only this part
+    // is exported; shown as a band on the scrub bar plus a two-handle bar.
+    clip = null,
+    onclipchange,
     // Full activity timeline duration in seconds for overlay trim brackets
     timelineDuration = 0,
     ontrimchange,
@@ -90,6 +94,27 @@
     onlapgatechange?.('end', v)
     seek(v)
   }
+
+  // Clip handles: same stacked-input trick as the race bar. Dragging scrubs
+  // the preview so the user sees the frame the clip starts or ends on.
+  function onClipStartScrub(e) {
+    const v = Math.min(parseFloat(e.target.value), (clip?.end ?? end) - 1)
+    onclipchange?.('clip_start', v)
+    seek(v)
+  }
+
+  function onClipEndScrub(e) {
+    const v = Math.max(parseFloat(e.target.value), (clip?.start ?? start) + 1)
+    onclipchange?.('clip_end', v)
+    seek(v)
+  }
+
+  let clipStartPct = $derived(
+    clip && duration > 0 ? ((clip.start - start) / duration) * 100 : 0,
+  )
+  let clipEndPct = $derived(
+    clip && duration > 0 ? ((clip.end - start) / duration) * 100 : 100,
+  )
 
   let lapStartPct = $derived(
     lapGate && duration > 0 ? ((lapGate.start - start) / duration) * 100 : 0,
@@ -382,6 +407,13 @@
           style={`left: ${duration > 0 ? ((s - start) / duration) * 100 : 0}%`}
         ></div>
       {/each}
+      {#if clip}
+        <!-- Highlight clip: the part that gets exported -->
+        <div
+          class="absolute h-full bg-white/30"
+          style="left: {clipStartPct}%; width: {clipEndPct - clipStartPct}%"
+        ></div>
+      {/if}
     </div>
     <!-- Range input. `value` is bound to the smoothed display playhead so
          the thumb moves at vsync rather than in 250 ms timeupdate hops.
@@ -498,6 +530,53 @@
             lapGate.end - start,
           )} — drag to the final crossing"
           aria-label="Race finish"
+        />
+      </div>
+    </div>
+  {/if}
+
+  <!-- Highlight clip bar: the two handles are the clip's first and last
+       moments. Only this part is exported; the charts keep the whole window. -->
+  {#if clip}
+    <div class="relative h-5 flex items-center">
+      <div class="relative w-full h-full flex items-center">
+        <div
+          class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
+        ></div>
+        <div
+          class="absolute h-1 rounded-full bg-white/60"
+          style="left: {Math.max(
+            0,
+            Math.min(clipStartPct, 100),
+          )}%; width: {Math.max(
+            0,
+            Math.min(clipEndPct, 100) -
+              Math.max(0, Math.min(clipStartPct, 100)),
+          )}%"
+        ></div>
+        <input
+          type="range"
+          min={start}
+          max={end}
+          step={1}
+          value={Math.max(start, Math.min(clip.start, end))}
+          oninput={onClipStartScrub}
+          style="--cm-thumb: #ffffff"
+          class="cm-slider lap-handle absolute inset-x-0 h-full w-full"
+          title="Clip start: {formatTime(clip.start - start)}"
+          aria-label="Highlight clip start"
+        />
+        <input
+          type="range"
+          min={start}
+          max={end}
+          step={1}
+          value={Math.max(start, Math.min(clip.end, end))}
+          oninput={onClipEndScrub}
+          style="--cm-thumb: #ffffff"
+          class="cm-slider lap-handle absolute inset-x-0 h-full w-full"
+          title="Clip end: {formatTime(clip.end - start)}"
+          aria-label="Highlight clip end"
         />
       </div>
     </div>

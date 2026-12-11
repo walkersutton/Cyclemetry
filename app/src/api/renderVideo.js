@@ -1,6 +1,7 @@
 import * as backend from './backend.js'
 import { exportBitsPerPixelSecond } from '../lib/utils.js'
 import { videoStartOnAxis } from '../lib/videoAlignment.js'
+import { clipBounds, exportSeconds, footageSpan } from '../lib/highlightClip.js'
 
 const ETA_REANCHOR_MS = 30_000
 const ETA_MIN_SAMPLE_SECONDS = 5
@@ -23,30 +24,50 @@ export default async function renderVideo(state) {
 
   const fps = config.scene.fps ?? 30
 
+  // Highlight clip: only this part is exported, while maps and charts still
+  // draw the whole start..end window.
+  const clip = clipBounds(config.scene, state.timelineDuration)
+  if (clip && !clip.valid)
+    throw new Error(
+      'The highlight clip is outside the timeline range. Move the clip inside the range, or turn it off.',
+    )
+
   // Stitched export: composite the overlay onto the reference video. The
-  // export window is the overlap of the scene range and the video's extent on
-  // the timeline, so the overlay and footage cover the same wall-clock span.
+  // export window is the overlap of the scene range (or the highlight clip)
+  // and the video's extent on the timeline, so the overlay and footage cover
+  // the same wall-clock span.
   let renderConfig = config
-  let renderStart = start
-  let renderEnd = end
   let stitch = null
   if (exportFormat === 'stitched') {
     const video = state.video
     if (!video?.path || video.missing)
       throw new Error('Stitched export needs a video — load one first')
     const videoStart = videoStartOnAxis(state.gpxStartTime, video)
-    renderStart = Math.max(start, videoStart)
-    renderEnd = Math.min(end, videoStart + (video.duration ?? 0))
-    if (!(renderEnd > renderStart))
+    const span = footageSpan(
+      config.scene,
+      state.timelineDuration,
+      videoStart,
+      video.duration,
+    )
+    if (!span)
       throw new Error(
-        'The export range does not overlap the video — adjust the timeline range or move the video on the timeline',
+        clip
+          ? 'The highlight clip does not overlap the video. Move the clip or the video on the timeline.'
+          : 'The export range does not overlap the video — adjust the timeline range or move the video on the timeline',
       )
-    renderConfig = {
-      ...config,
-      scene: { ...config.scene, start: renderStart, end: renderEnd },
-    }
-    stitch = { videoPath: video.path, videoIn: renderStart - videoStart }
+    // With a clip, keep start/end so the charts keep their context and cut
+    // the clip to the footage; without one, the window itself is cut.
+    const scene = clip
+      ? { ...config.scene, clip_start: span.start, clip_end: span.end }
+      : { ...config.scene, start: span.start, end: span.end }
+    renderConfig = { ...config, scene }
+    stitch = { videoPath: video.path, videoIn: span.start - videoStart }
   }
+  const outputSeconds = exportSeconds(
+    renderConfig.scene,
+    state.timelineDuration,
+    exportFormat === 'stitched',
+  )
 
   state.renderProgress = {
     current: 0,
@@ -170,7 +191,7 @@ export default async function renderVideo(state) {
         outputWidth,
         outputHeight,
         fps,
-        renderEnd - renderStart,
+        outputSeconds,
       )
       state.recordExportSizeEstimate(bitsPerPixelSecond, exportFormat)
     } catch {

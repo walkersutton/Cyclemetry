@@ -1,5 +1,11 @@
 <script>
   import { getContext } from 'svelte'
+  import {
+    clipBounds,
+    defaultClip,
+    exportSeconds,
+    moveClipEdge,
+  } from '@/lib/highlightClip.js'
   import { ChevronDown, Plus, X } from 'lucide-svelte'
   import ElementList from '../panels/ElementList.svelte'
   import OpacityControl from '../ui/OpacityControl.svelte'
@@ -89,6 +95,38 @@
       target_duration: !isNaN(n) && n > 0 ? n : undefined,
     })
   }
+
+  // ── Highlight clip (export a short part; charts keep the whole range) ───
+  let clip = $derived(
+    app.config?.scene
+      ? clipBounds(app.config.scene, app.timelineDuration)
+      : null,
+  )
+
+  function toggleClip(on) {
+    const s = app.config?.scene
+    if (!s) return
+    if (!on) {
+      app.updateScene({ clip_start: undefined, clip_end: undefined })
+      return
+    }
+    const start = s.start ?? 0
+    const end = s.end ?? app.timelineDuration
+    app.updateScene(defaultClip(app.selectedSecond, start, end))
+  }
+
+  function setClipEdge(field, value) {
+    if (value == null || isNaN(value)) return
+    app.updateScene(
+      moveClipEdge(app.config.scene, app.timelineDuration, field, value),
+    )
+  }
+
+  let clipSeconds = $derived(
+    clip && app.config?.scene
+      ? exportSeconds(app.config.scene, app.timelineDuration)
+      : 0,
+  )
 
   let timelineError = $derived.by(() => {
     const s = app.config?.scene
@@ -268,6 +306,15 @@
                     class="absolute top-2 h-1 bg-primary/70 rounded-full"
                     style="left: {startPct}%; width: {endPct - startPct}%"
                   ></div>
+                  {#if clip?.valid}
+                    <div
+                      class="absolute top-1.5 h-2 rounded-full bg-white/80 pointer-events-none"
+                      title="Highlight clip"
+                      style="left: {(clip.start / total) *
+                        100}%; width: {((clip.end - clip.start) / total) *
+                        100}%"
+                    ></div>
+                  {/if}
                   <button
                     type="button"
                     role="slider"
@@ -393,6 +440,68 @@
               </div>
               {#if timelineError}
                 <p class="text-[11px] text-red-500">{timelineError}</p>
+              {/if}
+            </div>
+
+            <!-- Highlight clip: export only part of the range; maps and charts
+                 still draw the whole range so the clip keeps its context. -->
+            <div class="space-y-1.5 border-t border-white/[0.06] pt-3">
+              <label
+                class="flex items-center justify-between cursor-pointer group"
+              >
+                <span
+                  class="text-[11px] text-zinc-500 group-hover:text-zinc-400 transition-colors duration-[150ms]"
+                  >Highlight clip</span
+                >
+                <input
+                  type="checkbox"
+                  checked={clip != null}
+                  onchange={(e) => toggleClip(e.target.checked)}
+                  class="h-3.5 w-3.5 rounded-sm accent-primary cursor-pointer"
+                />
+              </label>
+              {#if clip}
+                {#each [['clip_start', 'From', clip.start], ['clip_end', 'To', clip.end]] as [field, label, sec] (field)}
+                  <div class="flex items-center gap-2">
+                    <span class="text-[10px] text-zinc-600 w-7 shrink-0"
+                      >{label}</span
+                    >
+                    <input
+                      type="text"
+                      aria-label="Highlight clip {label.toLowerCase()}"
+                      value={secToTimecode(sec)}
+                      onchange={(e) => {
+                        const v = timecodeToSec(e.target.value)
+                        if (isNaN(v)) {
+                          e.target.value = secToTimecode(sec)
+                          return
+                        }
+                        setClipEdge(field, v)
+                      }}
+                      class="h-7 w-full rounded-[6px] border-0 bg-[var(--panel2)] px-2 text-xs
+                         text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-ring"
+                    />
+                    <button
+                      type="button"
+                      title="Set to the playhead"
+                      onclick={() =>
+                        setClipEdge(field, Math.round(app.selectedSecond ?? 0))}
+                      class="h-7 shrink-0 rounded-[6px] bg-[var(--panel2)] px-2 text-[10px]
+                         text-zinc-400 hover:text-foreground cursor-pointer transition-colors duration-[150ms]"
+                      >Playhead</button
+                    >
+                  </div>
+                {/each}
+                {#if clip.valid}
+                  <p class="text-[10px] text-zinc-600">
+                    Exports {Math.round(clipSeconds * 10) / 10}s. Maps and
+                    charts still show the whole range.
+                  </p>
+                {:else}
+                  <p class="text-[11px] text-red-500">
+                    The clip is outside the overlay range.
+                  </p>
+                {/if}
               {/if}
             </div>
 
