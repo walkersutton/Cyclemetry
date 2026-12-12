@@ -138,6 +138,11 @@ pub struct SceneConfig {
     /// Settings like `units`; a pre-pass (`Template::apply_compact_units`) fans
     /// it out to value/plot readouts, and unit labels read it directly.
     pub compact_units: Option<bool>,
+    /// How much of the ride plots draw when the overlay is trimmed: "overlay"
+    /// (default) or "activity". Injected from the editor's timeline switch like
+    /// `units`; a pre-pass (`Template::apply_plot_scope`) fills it into every
+    /// plot that hasn't set its own `scope`.
+    pub plot_scope: Option<String>,
     /// Rider weight in kg, used only to compute the `power_to_weight` (W/kg)
     /// metric at render time. `#[serde(skip)]` is deliberate and load-bearing:
     /// weight is sensitive personal data, so it must never be serialized into a
@@ -548,6 +553,11 @@ pub struct PlotConfig {
     /// samples) or "distance" (horizontal position = distance travelled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x_axis: Option<String>,
+    /// How much of the ride the plot draws: "overlay" (just the trimmed window
+    /// being rendered) or "activity" (the whole ride, with the position marker
+    /// moving through the trimmed part of it). Absent = `scene.plot_scope`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -913,6 +923,11 @@ impl PlotConfig {
         self.value == crate::activity::ATTR_COURSE
     }
 
+    /// Whether the plot draws the whole ride even when the overlay is trimmed.
+    pub fn shows_whole_activity(&self) -> bool {
+        self.scope.as_deref() == Some("activity")
+    }
+
     /// Course plots (GPS maps) have no area under a curve, so fill is not applicable.
     pub fn effective_fill(&self) -> Option<&FillConfig> {
         if self.is_course() {
@@ -1037,6 +1052,7 @@ impl Template {
 
         template.apply_scene_units();
         template.apply_compact_units();
+        template.apply_plot_scope();
         template.apply_unit_labels();
         template.resolve_anchors();
         Ok(template)
@@ -1093,6 +1109,19 @@ impl Template {
                 },
                 _ => continue,
             };
+        }
+    }
+
+    /// Fill the scene-wide plot scope (`scene.plot_scope`) into every plot that
+    /// hasn't set its own, so one switch covers the map and all the profiles.
+    fn apply_plot_scope(&mut self) {
+        let Some(scope) = &self.scene.plot_scope else {
+            return;
+        };
+        for el in &mut self.elements {
+            if let Element::Plot(c) = el {
+                c.scope.get_or_insert_with(|| scope.clone());
+            }
         }
     }
 
@@ -1452,6 +1481,38 @@ mod tests {
         assert_eq!(text_of(&imperial, "u-gain"), "ft");
         assert_eq!(text_of(&imperial, "u-fixed"), "mph");
         assert_eq!(text_of(&imperial, "static"), "GO");
+    }
+
+    /// The scene scope reaches every plot; a plot's own scope wins either way.
+    #[test]
+    fn plot_scope_fills_plots_without_their_own() {
+        let scopes = |scene_scope: Option<&str>| -> Vec<bool> {
+            let plot = |id: &str, scope: Option<&str>| {
+                serde_json::json!({
+                    "type": "plot", "id": id, "value": "elevation", "scope": scope,
+                    "x": 0, "y": 0, "width": 10, "height": 10
+                })
+            };
+            Template::from_value(serde_json::json!({
+                "scene": { "width": 100, "height": 100, "plot_scope": scene_scope },
+                "elements": [
+                    plot("auto", None),
+                    plot("whole", Some("activity")),
+                    plot("window", Some("overlay"))
+                ]
+            }))
+            .unwrap()
+            .elements
+            .iter()
+            .filter_map(|e| match e {
+                Element::Plot(c) => Some(c.shows_whole_activity()),
+                _ => None,
+            })
+            .collect()
+        };
+        assert_eq!(scopes(Some("activity")), [true, true, false]);
+        assert_eq!(scopes(Some("overlay")), [false, true, false]);
+        assert_eq!(scopes(None), [false, true, false]);
     }
 
     /// `scene.compact_units` drops the "/" from compound speed units across
