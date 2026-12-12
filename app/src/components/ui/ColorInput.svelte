@@ -61,7 +61,7 @@
       }}
       class="shrink-0 h-7 rounded-[6px] border-0 bg-[var(--panel2)] pl-1.5 pr-1
              text-xs text-zinc-300 focus:outline-none focus:ring-1 focus:ring-ring"
-      title="Pick a scene color variable"
+      title="Pick a color from Style"
     >
       <option value="">Custom</option>
       {#each varNames as name (name)}

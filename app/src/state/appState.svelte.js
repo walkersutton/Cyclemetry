@@ -157,6 +157,10 @@ export function createAppState() {
     (localStorage.getItem('compactUnits') ??
       String(_persisted?.scene?.compact_units === true)) === 'true',
   )
+  // Whether plots keep drawing the whole ride when the timeline is trimmed;
+  // a plot's own `scope` still wins. App-level like `units`: injected into
+  // scene.plot_scope at render, never saved into the template.
+  let plotWholeRide = $state(localStorage.getItem('plotWholeRide') === 'true')
   let outputDir = $state(localStorage.getItem('outputDir') ?? null)
   let defaultOutputDir = $state(null)
   let outputWidth = $state(
@@ -277,6 +281,9 @@ export function createAppState() {
   })
   $effect(() => {
     localStorage.setItem('compactUnits', String(compactUnits))
+  })
+  $effect(() => {
+    localStorage.setItem('plotWholeRide', String(plotWholeRide))
   })
   $effect(() => {
     localStorage.setItem('outputWidth', String(outputWidth))
@@ -706,11 +713,19 @@ export function createAppState() {
   // The config as sent to the renderer: the working template plus app-level
   // settings that live outside the template so they are never saved into or
   // shared via it. Units slot into scene.units, which the Rust side fans out
-  // to every element left on Auto; rider weight rides as a separate render
-  // argument (riderWeightKg).
+  // to every element left on Auto, and plot_scope does the same for plots;
+  // rider weight rides as a separate render argument (riderWeightKg).
   function withAppSettings(cfg) {
     return cfg
-      ? { ...cfg, scene: { ...cfg.scene, units, compact_units: compactUnits } }
+      ? {
+          ...cfg,
+          scene: {
+            ...cfg.scene,
+            units,
+            compact_units: compactUnits,
+            plot_scope: plotWholeRide ? 'activity' : 'overlay',
+          },
+        }
       : cfg
   }
 
@@ -944,16 +959,17 @@ export function createAppState() {
       return current
     })
 
-    // units and compact_units moved to app-level preferences (see `units` /
-    // `compactUnits` state) — strip the scene fields so they never ride in
-    // saved templates again.
+    // units, compact_units and plot_scope are app-level preferences (see
+    // `units` / `compactUnits` / `plotWholeRide` state) — strip the scene
+    // fields so they never ride in saved templates.
     const sceneBase = Object.fromEntries(
       Object.entries(config.scene ?? {}).filter(
         ([k]) =>
           k !== 'editor' &&
           k !== 'groups' &&
           k !== 'units' &&
-          k !== 'compact_units',
+          k !== 'compact_units' &&
+          k !== 'plot_scope',
       ),
     )
     return { ...config, scene: { ...sceneBase, groups }, elements }
@@ -1681,7 +1697,15 @@ export function createAppState() {
     set compactUnits(v) {
       compactUnits = v === true || v === 'true' || v === 'compact'
     },
-    // Config with app-level settings (unit system) injected — what every
+    // Keep the whole ride in plots when the timeline is trimmed; app-level,
+    // injected into scene.plot_scope, never saved to templates.
+    get plotWholeRide() {
+      return plotWholeRide
+    },
+    set plotWholeRide(v) {
+      plotWholeRide = v === true
+    },
+    // Config with app-level settings (unit system, plot scope) injected — what every
     // render/preview call sends; template saves keep using `config`.
     get renderConfig() {
       return withAppSettings(config)
