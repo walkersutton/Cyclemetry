@@ -196,6 +196,7 @@
 
   let rendering = $state(false)
   let showSettings = $state(false)
+  let settingsSection = $state('general')
   let showAbout = $state(false)
   let showNewTemplateDialog = $state(false)
   let showAiChat = $state(false)
@@ -227,8 +228,9 @@
     showActivityPicker = true
   }
 
-  function openSettings() {
+  function openSettings(section = 'general') {
     closeDialogs()
+    settingsSection = section
     showSettings = true
   }
 
@@ -695,6 +697,7 @@
   />
   {#if showSettings}
     <Settings
+      section={settingsSection}
       onclose={() => {
         showSettings = false
       }}
@@ -713,6 +716,7 @@
   {#if showActivityPicker}
     <ActivityPickerModal
       onload={loadActivityFromPickerOrMenu}
+      onmanageintegrations={() => openSettings('integrations')}
       onclose={() => {
         showActivityPicker = false
       }}
