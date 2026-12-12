@@ -59,9 +59,16 @@ export default function RideTile({ file, onPick, disabled, openRef, sheetOpen })
         onClick={() => setView(view ? null : 'source')}
       >
         <span className="tile-text">
-          <span className="tile-label">{file ?? 'Activity'}</span>
+          <span className="tile-label">{file ?? 'No activity yet'}</span>
           <span className="tile-hint">
-            {file ? 'Tap to replace' : 'From a file or Intervals.icu'}
+            {file ? (
+              <>
+                <span className="phone-only">Tap to replace</span>
+                <span className="wide-only">Click or drop a file to replace</span>
+              </>
+            ) : (
+              'From a file or Intervals.icu'
+            )}
           </span>
         </span>
         <span className="tile-cta">{view ? 'Close' : file ? 'Change' : 'Choose'}</span>
