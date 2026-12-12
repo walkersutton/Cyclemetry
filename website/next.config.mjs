@@ -7,6 +7,8 @@ const withNextra = nextra({
 export default withNextra({
   // Served from the root of https://cyclemetry.walkersutton.com/
   trailingSlash: true,
+  // Dev only: the badge sits on top of the /create dock. Errors still show.
+  devIndicators: false,
   // The stats script, served from this domain so ad blockers don't drop it.
   // Events take the same route through app/api/e.
   async rewrites() {

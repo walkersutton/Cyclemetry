@@ -16,6 +16,9 @@ import {
 } from './lib/background'
 import { exportMp4, ExportCanceled } from './lib/exportVideo'
 import { exportPng } from './lib/exportStill'
+import Dock from './Dock'
+import RideTile from './RideTile'
+import Sheet, { PHONE } from './Sheet'
 import {
   buildTimeline,
   overlayFrameAt,
@@ -54,18 +57,20 @@ function clampOverlay(seconds, ceiling = MAX_OVERLAY_SECONDS) {
 
 /**
  * The render core picks its parser from the file extension, so the ride has to
- * land in the wasm filesystem under the right one. Trust the name first, then
- * sniff: a FIT file carries ".FIT" at bytes 8–11, and TCX is XML that opens a
- * TrainingCenterDatabase. Anything else is read as GPX.
+ * land in the wasm filesystem under the right one. Trust the bytes first (an
+ * imported ride's name is whatever its owner typed): a FIT file carries ".FIT"
+ * at bytes 8–11, and TCX is XML that opens a TrainingCenterDatabase. Failing
+ * that, go by the name, then assume GPX.
  */
 const RIDE_EXTENSIONS = ['gpx', 'fit', 'tcx']
 
 function rideExtension(name, bytes) {
-  const ext = name.split('.').pop()?.toLowerCase()
-  if (RIDE_EXTENSIONS.includes(ext)) return ext
   if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(8, 12)) === '.FIT') return 'fit'
-  const head = new TextDecoder().decode(bytes.subarray(0, 2048))
-  return head.includes('TrainingCenterDatabase') ? 'tcx' : 'gpx'
+  const head = new TextDecoder().decode(bytes.subarray(0, 4096))
+  if (head.includes('TrainingCenterDatabase')) return 'tcx'
+  if (head.includes('<gpx')) return 'gpx'
+  const ext = name.split('.').pop()?.toLowerCase()
+  return RIDE_EXTENSIONS.includes(ext) ? ext : 'gpx'
 }
 
 function formatClock(seconds) {
@@ -81,7 +86,7 @@ function UploadTile({ label, hint, accept, file, onPick, onClear, disabled, open
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
 
-  // Lets the empty stage open this same picker instead of owning a second input.
+  // Lets the phone dock open this same picker.
   useEffect(() => {
     if (openRef) openRef.current = () => inputRef.current?.click()
   }, [openRef])
@@ -272,12 +277,14 @@ export default function CreateClient() {
   const modRef = useRef(null)
   const baseTemplateRef = useRef(null)
   const backgroundRef = useRef(null)
-  const gpxPathRef = useRef('')
+  const rideRef = useRef(null) // { path, name } of the ride the session was built from
+  const pendingRideRef = useRef(null) // a picked ride that hasn't parsed yet
   const drawTokenRef = useRef(0)
   const cancelRef = useRef(false)
   const bootedRef = useRef(false)
   const headRef = useRef(null)
   const gpxOpenRef = useRef(null) // opens the ride tile's file picker from the stage
+  const bgOpenRef = useRef(null) // opens the background's file picker from the dock
   const domainRef = useRef(MAX_OVERLAY_SECONDS)
   const timelineRef = useRef(null)
   const lastOverlayRef = useRef(-1)
@@ -297,6 +304,8 @@ export default function CreateClient() {
   const [gpxName, setGpxName] = useState(null)
   const [bgName, setBgName] = useState(null)
   const [trimmedFrom, setTrimmedFrom] = useState(null) // full length of a clip we cut to the cap
+  const [trimNotice, setTrimNotice] = useState(false) // phones: the cut also shows once as a notice
+  const [panel, setPanel] = useState(null) // the dock panel open on phones; wider screens show them all
   const [dropping, setDropping] = useState(false) // a GPX is hovering over the empty stage
   const [status, setStatus] = useState('Starting render engine…')
   const [error, setError] = useState(null)
@@ -393,9 +402,10 @@ export default function CreateClient() {
   // No ride, no scene: the wasm engine can synthesize a demo activity, but a
   // stranger's numbers on screen are worse than no preview at all.
   useEffect(() => {
-    if (!bootedRef.current || !template || !gpxPathRef.current || overlaySeconds == null) return
+    const ride = pendingRideRef.current ?? rideRef.current
+    if (!bootedRef.current || !template || !ride || overlaySeconds == null) return
     const timer = setTimeout(async () => {
-      setStatus('Building your ride…')
+      setStatus('Building your overlay…')
       setBusy(true)
       try {
         const out = outputSize(template)
@@ -403,16 +413,24 @@ export default function CreateClient() {
         const built = initSession(
           modRef.current,
           retimed,
-          gpxPathRef.current,
+          ride.path,
           out.width,
           out.height,
         )
+        rideRef.current = ride
+        pendingRideRef.current = null
+        setGpxName(ride.name)
         sizeCanvases(built.width, built.height)
         setSession(built)
         setResult(null)
         rewind()
       } catch (e) {
-        setError(String(e?.message ?? e))
+        const message = String(e?.message ?? e)
+        // A ride that won't parse is dropped, leaving the last good one (and
+        // the wasm session built from it) in place.
+        const rejected = pendingRideRef.current
+        pendingRideRef.current = null
+        setError(rejected ? `Couldn't read ${rejected.name}: ${message}` : message)
       } finally {
         setBusy(false)
       }
@@ -567,15 +585,18 @@ export default function CreateClient() {
   }
 
   async function onGpxPicked(file) {
+    setPanel(null)
     setBusy(true)
     setError(null)
     try {
-      setStatus('Reading ride…')
+      setStatus('Reading activity…')
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const path = `/ride.${rideExtension(file.name, bytes)}`
+      // Keep the loaded ride's file intact until this one has parsed: retiming
+      // the overlay reads it again.
+      const slot = rideRef.current?.path.startsWith('/ride-a.') ? 'b' : 'a'
+      const path = `/ride-${slot}.${rideExtension(file.name, bytes)}`
       writeFile(modRef.current, path, bytes)
-      gpxPathRef.current = path
-      setGpxName(file.name)
+      pendingRideRef.current = { path, name: file.name }
       setRevision((r) => r + 1)
     } catch (e) {
       setError(String(e?.message ?? e))
@@ -584,6 +605,7 @@ export default function CreateClient() {
   }
 
   async function onBackgroundPicked(file) {
+    setPanel(null)
     setBusy(true)
     setError(null)
     try {
@@ -592,7 +614,9 @@ export default function CreateClient() {
       releaseBackground(backgroundRef.current)
       backgroundRef.current = bg
       setBgName(file.name)
-      setTrimmedFrom(bg.kind === 'video' && bg.fullDuration > bg.duration ? bg.fullDuration : null)
+      const trimmed = bg.kind === 'video' && bg.fullDuration > bg.duration
+      setTrimmedFrom(trimmed ? bg.fullDuration : null)
+      setTrimNotice(trimmed)
 
       if (bg.kind === 'video') {
         // Default: the overlay sweeps the whole ride across the whole clip.
@@ -605,7 +629,7 @@ export default function CreateClient() {
       setRevision((r) => r + 1)
       // The scene effect clears `busy` once it rebuilds; with no ride yet there
       // is nothing to rebuild, so clear it here or the page stays stuck.
-      if (!gpxPathRef.current) setBusy(false)
+      if (!rideRef.current) setBusy(false)
     } catch (e) {
       setError(String(e?.message ?? e))
       setBusy(false)
@@ -616,6 +640,8 @@ export default function CreateClient() {
     releaseBackground(backgroundRef.current)
     backgroundRef.current = null
     setBgName(null)
+    setPanel(null)
+    setTrimNotice(false)
     setTrimmedFrom(null)
     setClipSeconds(null)
     setStartSeconds(0)
@@ -677,6 +703,23 @@ export default function CreateClient() {
     }
   }
 
+  /** The dock: open a panel, or close it if it's the open one. */
+  function selectPanel(id) {
+    // Nothing to manage yet, so skip the panel and go straight to the picker.
+    if (id === 'background' && !bgName && !busy) bgOpenRef.current?.()
+    else setPanel(panel === id ? null : id)
+  }
+
+  /** On phones the activity drawer asks file or Intervals.icu; elsewhere it's a file drop zone. */
+  function onStageTap() {
+    if (window.matchMedia(PHONE).matches) setPanel('ride')
+    else gpxOpenRef.current?.()
+  }
+
+  function closePanel(id) {
+    setPanel((current) => (current === id ? null : current))
+  }
+
   const exporting = progress !== null
   const previewAspect = template
     ? `${outputSize(template).width} / ${outputSize(template).height}`
@@ -688,15 +731,21 @@ export default function CreateClient() {
   const headSeconds = timeline ? headFrame / timeline.fps : 0
 
   return (
-    <div className="create">
+    <div className="create" data-panel={panel ?? undefined}>
       <style>{css}</style>
 
       <header className="head">
+        <a className="head-home phone-only" href="/" aria-label="Cyclemetry home">
+          <img src="/logo.png" alt="" width="24" height="24" />
+        </a>
         <h1>Create</h1>
-        <span className="head-note">On device</span>
+        <span className="head-note wide-only">On device</span>
+        <a className="head-app phone-only" href="/install/">
+          Desktop app
+        </a>
       </header>
 
-      <div className="stage">
+      <div className="stage" style={{ '--aspect': previewAspect }}>
         {/* In still mode the playhead is the only thing that moves the frame, so
             the loop stays out of it — otherwise the preview and the frame the
             export takes could drift apart. */}
@@ -726,7 +775,7 @@ export default function CreateClient() {
             className={`empty${dropping ? ' empty-drag' : ''}`}
             style={{ aspectRatio: previewAspect }}
             disabled={busy}
-            onClick={() => gpxOpenRef.current?.()}
+            onClick={onStageTap}
             onDragOver={(e) => {
               e.preventDefault()
               setDropping(true)
@@ -743,9 +792,16 @@ export default function CreateClient() {
               ↑
             </span>
             <span className="empty-text">
-              {busy ? status : 'Add your ride'}
+              {busy ? status : 'Add your activity'}
               {!busy && (
-                <span className="empty-sub">Drop a GPX, FIT, or TCX file, or tap to choose</span>
+                <>
+                  <span className="empty-sub wide-only">
+                    Drop a GPX, FIT, or TCX file, or tap to choose
+                  </span>
+                  <span className="empty-sub phone-only">
+                    From a file or Intervals.icu. It stays on your device.
+                  </span>
+                </>
               )}
             </span>
           </button>
@@ -753,7 +809,11 @@ export default function CreateClient() {
       </div>
 
       {templates.length > 0 && (
-        <div className="picker">
+        <Sheet
+          title="Template"
+          open={panel === 'template'}
+          onClose={() => closePanel('template')}
+        >
           {templates.map((t) => (
             <button
               key={t.id}
@@ -761,7 +821,10 @@ export default function CreateClient() {
               className={`card${t.id === templateId ? ' card-on' : ''}`}
               aria-pressed={t.id === templateId}
               disabled={busy || exporting}
-              onClick={() => setTemplateId(t.id)}
+              onClick={() => {
+                setTemplateId(t.id)
+                setPanel(null)
+              }}
             >
               <img className="card-thumb" src={t.preview} alt="" />
               <span className="card-text">
@@ -770,7 +833,7 @@ export default function CreateClient() {
               </span>
             </button>
           ))}
-        </div>
+        </Sheet>
       )}
 
       {session && overlaySeconds != null && (
@@ -799,18 +862,58 @@ export default function CreateClient() {
         </div>
       )}
 
-      {(error || busy) && <p className={error ? 'msg msg-error' : 'msg'}>{error ?? status}</p>}
+      {(error || busy) && (
+        <div className={`notice${!error && !session ? ' wide-only' : ''}`}>
+          <p className={error ? 'msg msg-error' : 'msg'} role={error ? 'alert' : undefined}>
+            {error ?? status}
+          </p>
+          {error && (
+            <button
+              type="button"
+              className="notice-close phone-only"
+              aria-label="Dismiss"
+              onClick={() => setError(null)}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+      {trimNotice && !error && !busy && (
+        <div className="notice phone-only">
+          <p className="msg">Using the first {MAX_CLIP_SECONDS} seconds of your clip.</p>
+          <button
+            type="button"
+            className="notice-close"
+            aria-label="Dismiss"
+            onClick={() => setTrimNotice(false)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
-      <div className="tiles">
-        <UploadTile
-          label="Ride data"
-          hint="GPX, FIT, or TCX from Garmin, Wahoo, Strava"
-          accept=".gpx,.fit,.tcx"
+      <Sheet
+        className="panel-ride"
+        title="Add activity"
+        open={panel === 'ride'}
+        onClose={() => closePanel('ride')}
+      >
+        <RideTile
           file={gpxName}
           onPick={onGpxPicked}
           disabled={busy || exporting}
           openRef={gpxOpenRef}
+          sheetOpen={panel === 'ride'}
         />
+      </Sheet>
+
+      <Sheet
+        className="panel-background"
+        title="Background"
+        open={panel === 'background'}
+        onClose={() => closePanel('background')}
+      >
         <UploadTile
           label="Background photo or clip"
           hint={`Optional — clips up to ${MAX_CLIP_SECONDS}s`}
@@ -819,16 +922,17 @@ export default function CreateClient() {
           onPick={onBackgroundPicked}
           onClear={clearBackground}
           disabled={busy || exporting}
+          openRef={bgOpenRef}
         />
-      </div>
+        {trimmedFrom != null && (
+          <p className="msg msg-warn">
+            Your clip is {formatClock(trimmedFrom)} long, so this uses the first {MAX_CLIP_SECONDS}{' '}
+            seconds. The <a href="/install/">desktop app</a> renders the whole thing.
+          </p>
+        )}
+      </Sheet>
 
-      {trimmedFrom != null && (
-        <p className="msg msg-warn">
-          Your clip is {formatClock(trimmedFrom)} long, so this uses the first {MAX_CLIP_SECONDS}{' '}
-          seconds. The <a href="/install/">desktop app</a> renders the whole thing.
-        </p>
-      )}
-
+      <div className="panel panel-export">
       {exporting ? (
         <div className="export">
           <div className="bar">
@@ -886,8 +990,9 @@ export default function CreateClient() {
           Save again · {formatSize(result.size)}
         </a>
       )}
+      </div>
 
-      <aside className="handoff">
+      <aside className="handoff wide-only">
         <div className="handoff-text">
           <strong>Need more than {MAX_CLIP_SECONDS} seconds?</strong>
           <span>
@@ -899,6 +1004,17 @@ export default function CreateClient() {
           Get the desktop app
         </a>
       </aside>
+
+      <Dock
+        active={panel}
+        onSelect={selectPanel}
+        items={[
+          { id: 'ride', label: 'Activity', done: gpxName != null, disabled: exporting },
+          { id: 'background', label: 'Background', done: bgName != null, disabled: exporting },
+          { id: 'template', label: 'Template', disabled: exporting },
+          { id: 'export', label: 'Export', primary: true, disabled: !session || exporting },
+        ]}
+      />
     </div>
   )
 }
@@ -966,7 +1082,8 @@ const css = `
   cursor: pointer;
   transition: background 150ms ease-out;
 }
-.empty:hover:not(:disabled), .empty-drag { background: #242424; }
+.empty-drag { background: #242424; }
+@media (hover: hover) and (pointer: fine) { .empty:hover:not(:disabled) { background: #242424; } }
 .empty:disabled { cursor: default; }
 .empty-glyph {
   display: flex;
@@ -991,7 +1108,6 @@ const css = `
 }
 .empty-sub { color: #6F6F6F; font-size: 12px; font-weight: 400; }
 
-.picker { display: flex; flex-direction: column; gap: 8px; }
 .card {
   display: flex;
   align-items: center;
@@ -1005,7 +1121,7 @@ const css = `
   cursor: pointer;
   transition: background 150ms ease-out, box-shadow 150ms ease-out;
 }
-.card:hover:not(:disabled) { background: #242424; }
+@media (hover: hover) and (pointer: fine) { .card:hover:not(:disabled) { background: #242424; } }
 .card:disabled { opacity: 0.5; cursor: not-allowed; }
 .card-on { background: #242424; box-shadow: inset 0 0 0 1px #DC143C; }
 .card-thumb {
@@ -1157,7 +1273,6 @@ const css = `
   .handoff-cta { text-align: center; }
 }
 
-.tiles { display: flex; flex-direction: column; gap: 8px; }
 .tile { background: #1C1C1C; border-radius: 10px; transition: background 150ms ease-out; }
 .tile-drag { background: #242424; }
 .tile-off { opacity: 0.5; }
@@ -1205,7 +1320,64 @@ const css = `
   text-align: left;
   cursor: pointer;
 }
-.tile-clear:hover { color: #A7A7A7; }
+@media (hover: hover) and (pointer: fine) { .tile-clear:hover { color: #A7A7A7; } }
+
+/* The ride tile's panels: where from, then Intervals.icu's key form and rides. */
+.icu-body { display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 16px; }
+.icu-row { display: flex; gap: 8px; }
+.icu-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: #242424;
+  color: #FAFAFA;
+  font-size: 16px; /* under 16px, iOS zooms the page on focus */
+  outline: none;
+}
+.icu-input::placeholder { color: #A7A7A7; }
+.icu-input:focus { box-shadow: 0 0 0 1px #A7A7A7; }
+.icu-connect { background: #242424; color: #FAFAFA; }
+.icu-connect:disabled { color: #6F6F6F; cursor: not-allowed; }
+.icu-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(255,255,255,0.06);
+}
+.icu-ride {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) { .icu-ride:hover:not(:disabled) { background: #242424; } }
+.icu-ride:disabled { cursor: not-allowed; opacity: 0.5; }
+.icu-ride .tile-label { max-width: 100%; }
+.icu-note { padding: 12px 16px; }
+.icu-foot {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid rgba(255,255,255,0.06);
+}
+.icu-link {
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: #A7A7A7;
+  font-size: 13px;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { .icu-link:hover:not(:disabled) { color: #FAFAFA; } }
+.icu-link:disabled { cursor: not-allowed; opacity: 0.5; }
+.icu-disconnect { margin-left: auto; }
 
 .btn {
   min-height: 52px;
@@ -1219,7 +1391,7 @@ const css = `
   cursor: pointer;
   transition: background 150ms ease-out;
 }
-.btn:hover:not(:disabled) { background: #F04060; }
+@media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { background: #F04060; } }
 .btn:disabled { background: #242424; box-shadow: none; color: #6F6F6F; cursor: not-allowed; }
 
 .btn-ghost {
@@ -1231,7 +1403,7 @@ const css = `
   font-size: 13px;
   cursor: pointer;
 }
-.btn-ghost:hover { background: #242424; color: #FAFAFA; }
+@media (hover: hover) and (pointer: fine) { .btn-ghost:hover { background: #242424; color: #FAFAFA; } }
 .btn-block { display: block; min-height: 44px; line-height: 24px; text-align: center; }
 
 /* Mode picker stays neutral — crimson is reserved for the CTA underneath it. */
@@ -1254,7 +1426,7 @@ const css = `
   cursor: pointer;
   transition: background 150ms ease-out, color 150ms ease-out;
 }
-.seg-opt:hover:not(:disabled):not(.seg-on) { color: #A7A7A7; }
+@media (hover: hover) and (pointer: fine) { .seg-opt:hover:not(:disabled):not(.seg-on) { color: #A7A7A7; } }
 .seg-opt:disabled { cursor: not-allowed; }
 .seg-on { background: #242424; color: #FAFAFA; }
 
@@ -1262,4 +1434,234 @@ const css = `
 .bar { height: 6px; border-radius: 3px; background: #242424; overflow: hidden; }
 .bar-fill { height: 100%; background: #DC143C; transition: width 150ms ease-out; }
 .export-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.create button { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.create button, .create a { -webkit-tap-highlight-color: transparent; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Wide screens: every panel sits on the page, so the wrappers only group. The
+   drawers are <dialog>s, so undo the browser's dialog box. */
+.panel-sheet {
+  position: static;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.sheet { display: contents; }
+.panel { display: flex; flex-direction: column; gap: 8px; }
+.panel-export:empty { display: none; }
+.panel-ride + .panel-background { margin-top: -8px; } /* the two tiles read as one group */
+.phone-only, .dock, .sheet-scrim, .sources-closed { display: none; }
+
+/* Phones: an app screen instead of a page. The site nav goes, the preview takes
+   whatever height is left, and the dock opens one tool at a time. Pickers slide
+   up in a drawer; Export pushes the preview up instead of covering it, since
+   choosing a still needs both the frame and the timeline in view. */
+@media ${PHONE} {
+  html, body { overscroll-behavior: none; }
+  .nextra-navbar, .nextra-mobile-nav { display: none !important; }
+  .wide-only { display: none !important; }
+  .phone-only { display: revert; }
+
+  .create {
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    padding: env(safe-area-inset-top, 0px) 0 0;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .create button:active:not(:disabled) { opacity: 0.7; }
+
+  .head { flex: none; align-items: center; min-height: 48px; padding: 0 8px 0 16px; }
+  .head h1 { flex: 1; font-size: 16px; letter-spacing: -0.01em; }
+  .head-home, .head-app { display: flex; align-items: center; min-height: 44px; }
+  .head-app { padding: 0 8px; color: #A7A7A7; font-size: 13px; text-decoration: none; }
+
+  .stage {
+    flex: 1;
+    min-height: 0;
+    margin: 0 8px;
+    align-items: center;
+    background: #121212;
+    container-type: size;
+  }
+  /* Fit the frame inside the stage whichever way it's short. */
+  .preview-hit, .empty { width: min(100cqw, calc(100cqh * var(--aspect))); max-width: none; }
+  .preview-hit[hidden] { display: none; }
+
+  .timing { flex: none; order: 1; margin: 0 8px; }
+
+  .panel-export { display: none; flex: none; order: 2; margin: 0 8px; }
+  .create[data-panel='export'] .panel-export { display: flex; }
+  .panel-export .msg { padding: 0 8px; }
+
+  .panel-sheet:not([open]) { display: none; }
+  .panel-sheet[open] {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    gap: 0;
+    justify-content: flex-end;
+    overflow: hidden;
+  }
+  .panel-sheet::backdrop { background: none; } /* .sheet-scrim fades with the drag */
+  .sheet-scrim { display: block; position: absolute; inset: 0; background: rgba(0,0,0,0.6); }
+  .sheet {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 14px 14px 0 0;
+    background: #121212;
+    outline: none;
+    touch-action: none; /* the drag owns every axis, outside .sheet-scroll */
+    will-change: transform;
+  }
+  /* More sheet below the fold, so pulling up never shows a gap. */
+  .sheet::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 50vh;
+    background: #121212;
+  }
+  .sheet-head { position: relative; display: flex; align-items: center; min-height: 60px; padding: 12px 0 0 4px; }
+  .sheet-handle {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: #6F6F6F;
+  }
+  .sheet-title { flex: 1; color: #FAFAFA; font-size: 16px; font-weight: 600; }
+  .sheet-close {
+    width: 44px;
+    height: 44px;
+    margin-right: -8px;
+    border: 0;
+    background: none;
+    color: #A7A7A7;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .sheet .msg { padding: 0 4px; }
+  .sheet .icu-body .msg { padding: 0; }
+  .sheet .icu-note { padding: 12px 16px; }
+
+  .panel-ride .tile { overflow: hidden; }
+  .panel-ride .tile-hit { display: none; }
+  .panel-ride .icu-list { border-top: 0; }
+  .sheet-back {
+    display: block;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 0;
+    background: none;
+    color: #A7A7A7;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .icu-ride { min-height: 60px; justify-content: center; }
+  .sheet-scroll { max-height: 50dvh; overscroll-behavior: contain; touch-action: pan-y; }
+  .sources-closed { display: block; }
+  .source { position: relative; min-height: 68px; padding-right: 40px; }
+  .source + .source { border-top: 1px solid rgba(255,255,255,0.06); }
+  .source::after { content: '›'; position: absolute; right: 16px; top: 50%; color: #6F6F6F; font-size: 20px; line-height: 0; }
+
+  .notice {
+    position: fixed;
+    z-index: 10;
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    left: 16px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: fit-content;
+    margin: 0 auto;
+    padding: 4px 16px;
+    border-radius: 10px;
+    background: #242424;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  }
+  .notice .msg { padding: 4px 0; color: #A7A7A7; }
+  .notice .msg-error { color: #EF4444; }
+  .notice-close {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-right: -12px;
+    border: 0;
+    background: none;
+    color: #A7A7A7;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  .dock {
+    flex: none;
+    order: 3;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: #121212;
+    border-top: 1px solid rgba(255,255,255,0.06);
+  }
+  .dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: #A7A7A7;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .dock-icon {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 32px;
+    border-radius: 10px;
+    transition: background 150ms ease-out;
+  }
+  .dock-on { color: #FAFAFA; }
+  .dock-on .dock-icon { background: #242424; }
+  .dock-item:disabled { color: #6F6F6F; cursor: not-allowed; }
+  /* Export lights up once there's something to export. */
+  .dock-primary:not(:disabled):not(.dock-on) { color: #FAFAFA; }
+  .dock-primary:not(:disabled):not(.dock-on) .dock-icon { background: #DC143C; }
+  .dock-dot {
+    position: absolute;
+    top: 4px;
+    right: 12px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #22C55E;
+  }
+}
 `
