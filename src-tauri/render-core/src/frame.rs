@@ -11,7 +11,7 @@ use crate::activity::{
     LAP_LAPS_TO_GO, RUN_TIME, SUM_TOTAL_TIME, decode_gear, decode_lap_fraction, is_lap_metric,
     is_summary_metric, running_base_metric, unit_base_metric,
 };
-use crate::chart::ChartCache;
+use crate::chart::{ChartCache, ChartData};
 use crate::color::{hex_with_opacity, lerp_gradient};
 use crate::template::{
     Element, GaugeConfig, ImageConfig, LabelConfig, MeterConfig, PlotConfig, RangeBound,
@@ -375,27 +375,42 @@ fn resample_by_distance(series: &[f64], src_dist: &[f64], dst_dist: &[f64]) -> V
 
 impl OverlayElement for PlotConfig {
     fn build_chart(&self, activity: &Activity, fonts_dir: &str) -> Option<ChartCache> {
-        let (x_data, y_data) = activity.plot_data(&self.value, self.x_axis.as_deref());
+        // What gets drawn can be the whole ride while the frames cover only the
+        // trimmed window; untrimmed, the two are the same series.
+        let whole_ride = activity
+            .whole_ride
+            .as_deref()
+            .filter(|_| self.shows_whole_activity());
+        let plotted = whole_ride.unwrap_or(activity);
+        let (x, y) = plotted.plot_data(&self.value, self.x_axis.as_deref());
         let is_course = self.value == crate::activity::ATTR_COURSE;
         // `distance_data` is the distance axis of the plotted geometry, so for a
         // course it must align with the source-density route, not the frame grid.
         // `frame_distance` is how far the rider has travelled at each frame, and
         // is what locates them along that route.
-        let (distance_data, frame_distance) = if is_course {
-            (activity.route_distance.clone(), activity.distance.clone())
+        let (distance, frame_distance) = if is_course {
+            (plotted.route_distance.clone(), activity.distance.clone())
         } else {
             (Vec::new(), Vec::new())
+        };
+        // A scalar plot normally has one vertex per frame. Drawn over the whole
+        // ride it doesn't, so each frame's spot on the curve is given outright.
+        let frame_points = match whole_ride {
+            Some(whole) if !is_course => {
+                activity.frame_points_on(whole, &self.value, self.x_axis.as_deref())
+            }
+            _ => Vec::new(),
         };
         // Metric series are per-frame, but a course's geometry is the
         // source-density route — resample the color series onto each route
         // vertex by travelled distance so banding aligns with `x_data`.
-        let color_data = self
+        let color = self
             .color_by
             .as_ref()
             .map(|cb| {
-                let series = activity.plot_data(cb.attr(), None).1;
+                let series = plotted.plot_data(cb.attr(), None).1;
                 if is_course {
-                    resample_by_distance(&series, &activity.distance, &activity.route_distance)
+                    resample_by_distance(&series, &plotted.distance, &plotted.route_distance)
                 } else {
                     series
                 }
@@ -403,11 +418,14 @@ impl OverlayElement for PlotConfig {
             .unwrap_or_default();
         ChartCache::build(
             self,
-            x_data,
-            y_data,
-            distance_data,
-            frame_distance,
-            color_data,
+            ChartData {
+                x,
+                y,
+                distance,
+                frame_distance,
+                frame_points,
+                color,
+            },
             fonts_dir,
         )
     }
@@ -2412,6 +2430,60 @@ mod tests {
                 let frame = render_frame(idx, &cache, &activity, &template, None, None);
                 assert_eq!(frame.len(), 1280 * 720 * 4);
             }
+        }
+    }
+
+    /// `scope: "activity"` on a trimmed overlay: the plot is drawn exactly as in
+    /// an untrimmed render, with the marker at the trimmed frame's spot on it.
+    #[test]
+    fn whole_activity_plots_match_untrimmed_render() {
+        use super::SceneCache;
+        use crate::activity::Activity;
+
+        let source = Activity::synthetic(600);
+        let chart_for = |scope: Option<&str>, value: &str, x_axis: Option<&str>, window| {
+            let (start, end): (f64, f64) = window;
+            let mut plot = serde_json::json!({
+                "type": "plot", "id": "p", "value": value,
+                "x": 0, "y": 0, "width": 600, "height": 300,
+                "point": { "color": "#ffffff", "weight": 100 },
+                "color_by": { "value": "gradient" }
+            });
+            plot["scope"] = serde_json::json!(scope);
+            plot["x_axis"] = serde_json::json!(x_axis);
+            let mut template = Template::from_value(serde_json::json!({
+                "scene": { "width": 600, "height": 300, "start": start, "end": end },
+                "elements": [plot]
+            }))
+            .unwrap();
+            template.scene.fps = 1;
+            let activity = source.sample_for_scene(&template.scene, false).unwrap();
+            let mut cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+            cache.charts.remove("p").unwrap()
+        };
+        let pixels = |chart: &crate::chart::ChartCache| {
+            let pixmap = chart.background.peek_pixels().unwrap();
+            pixmap.bytes().unwrap().to_vec()
+        };
+
+        for (value, x_axis) in [
+            ("course", None),
+            ("elevation", None),
+            ("elevation", Some("distance")),
+        ] {
+            let full = chart_for(None, value, x_axis, (0.0, 599.0));
+            let whole = chart_for(Some("activity"), value, x_axis, (200.0, 260.0));
+            let clip = chart_for(None, value, x_axis, (200.0, 260.0));
+            assert!(pixels(&whole) == pixels(&full), "{value} {x_axis:?}");
+            assert!(pixels(&clip) != pixels(&full), "{value} {x_axis:?}");
+
+            // Clip frame 30 is ride second 230.
+            let (x, y, _) = whole.marker_position(30).unwrap();
+            let (fx, fy, _) = full.marker_position(230).unwrap();
+            assert!(
+                (x - fx).abs() < 1e-6 && (y - fy).abs() < 1e-6,
+                "{value} {x_axis:?}: ({x}, {y}) vs ({fx}, {fy})"
+            );
         }
     }
 

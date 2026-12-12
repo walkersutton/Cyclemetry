@@ -1552,6 +1552,7 @@ async fn backend_activity_distance_info(
         rider_weight_kg: None,
         units: None,
         compact_units: None,
+        plot_scope: None,
         lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
@@ -1615,6 +1616,7 @@ async fn backend_activity_metric_range(
         rider_weight_kg: None,
         units: None,
         compact_units: None,
+        plot_scope: None,
         lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;

@@ -1,6 +1,8 @@
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub const ATTR_CADENCE: &str = "cadence";
 pub const ATTR_COURSE: &str = "course";
@@ -396,6 +398,14 @@ pub struct Activity {
     /// Aggregate metrics over the trimmed overlay window actually being
     /// rendered. Equals `activity_summary` until the activity is resampled.
     pub overlay_summary: ActivitySummary,
+    /// Ride time (seconds) at which the rendered window starts; 0 until
+    /// trimmed. `elapsed_seconds` counts from here, so adding the two gives
+    /// time since the activity started.
+    pub window_start: f64,
+    /// The untrimmed ride on its own even time grid, for plots that show the
+    /// whole activity behind a trimmed overlay. `None` when the window already
+    /// covers the full ride (the series above are the whole ride then).
+    pub whole_ride: Option<Arc<Activity>>,
 }
 
 impl Activity {
@@ -1275,18 +1285,42 @@ impl Activity {
         // overlay window still advance the counter. It mutates, so it runs on
         // a clone; the source parse (shared via Arc in the app shell) must
         // stay pristine.
-        if let Some(gate) = &scene.lap_gate {
-            let mut with_laps = self.clone();
-            with_laps.compute_laps(gate);
-            return with_laps.resample_wall_clock(
-                start,
-                scene.end,
-                fps,
-                scene.target_duration,
-                synthetic,
-            );
+        let source = match &scene.lap_gate {
+            Some(gate) => {
+                let mut with_laps = self.clone();
+                with_laps.compute_laps(gate);
+                Cow::Owned(with_laps)
+            }
+            None => Cow::Borrowed(self),
+        };
+        let mut out =
+            source.resample_wall_clock(start, scene.end, fps, scene.target_duration, synthetic)?;
+        if source.has_wall_clock_time_axis() {
+            let duration = source.elapsed_duration().unwrap_or(0.0);
+            let trimmed = start > 0.0 || scene.end.is_some_and(|end| end < duration);
+            if trimmed {
+                // Sampled at the recording rate, not the output frame rate: a
+                // long ride would otherwise cost a vertex per video frame for
+                // footage that is never rendered.
+                let whole = source.resample_wall_clock(
+                    0.0,
+                    None,
+                    source.recording_fps(),
+                    None,
+                    synthetic,
+                )?;
+                out.whole_ride = Some(Arc::new(whole));
+            }
         }
-        self.resample_wall_clock(start, scene.end, fps, scene.target_duration, synthetic)
+        Ok(out)
+    }
+
+    /// Recording rate rounded up to whole samples per second, for laying the
+    /// full ride on an even time grid without losing detail. Capped so a
+    /// high-rate logger can't produce an enormous chart.
+    fn recording_fps(&self) -> u32 {
+        self.median_interval()
+            .map_or(1, |dt| (1.0 / dt).ceil().clamp(1.0, 10.0) as u32)
     }
 
     /// Resample the activity onto an evenly spaced frame grid covering the
@@ -1344,6 +1378,7 @@ impl Activity {
             activity_summary: self.activity_summary.clone(),
             total_laps: self.total_laps,
             session_total_calories: self.session_total_calories,
+            window_start: start,
             ..Activity::default()
         };
 
@@ -1416,17 +1451,25 @@ impl Activity {
 
         // Running ascent/descent over the resampled elevation series, so the
         // `running_elevation_gain`/`_loss` counters can read a per-frame total.
+        // They count from the activity start, so climbing done before a trimmed
+        // window is carried in.
+        let before_window = self.elapsed_seconds.partition_point(|&t| t <= start);
+        let (gain_before, loss_before) = elevation_gain_loss(
+            &self.elevation[..before_window.min(self.elevation.len())],
+            ELEVATION_NOISE_THRESHOLD_M,
+        );
         let (gains, losses) =
             cumulative_elevation_gain_loss(&out.elevation, ELEVATION_NOISE_THRESHOLD_M);
-        out.cumulative_elevation_gain = gains;
-        out.cumulative_elevation_loss = losses;
+        out.cumulative_elevation_gain = gains.iter().map(|g| g + gain_before).collect();
+        out.cumulative_elevation_loss = losses.iter().map(|l| l + loss_before).collect();
 
         out.session_total_calories = None;
         out.overlay_summary = out.compute_summary();
         Ok(out)
     }
 
-    fn wall_clock_gap_threshold(&self) -> f64 {
+    /// Median time between recorded samples, ignoring duplicate timestamps.
+    fn median_interval(&self) -> Option<f64> {
         let mut intervals: Vec<f64> = self
             .elapsed_seconds
             .windows(2)
@@ -1434,11 +1477,15 @@ impl Activity {
             .filter(|dt| dt.is_finite() && *dt > 0.0)
             .collect();
         if intervals.is_empty() {
-            return 2.0;
+            return None;
         }
         intervals.sort_by(|a, b| a.total_cmp(b));
-        let median = intervals[(intervals.len() - 1) / 2];
-        (median * 2.0).max(2.0)
+        Some(intervals[(intervals.len() - 1) / 2])
+    }
+
+    fn wall_clock_gap_threshold(&self) -> f64 {
+        self.median_interval()
+            .map_or(2.0, |median| (median * 2.0).max(2.0))
     }
 
     /// Where a ride time `t` falls on the raw sample grid. Resolving the
@@ -1672,6 +1719,10 @@ impl Activity {
     ) -> f64 {
         let elapsed = self.elapsed_seconds.get(index).copied().unwrap_or(0.0);
         let overlay_end = self.elapsed_seconds.last().copied().unwrap_or(0.0);
+        // `elapsed` counts from the overlay start, as do custom points (the
+        // editor's bar for them spans the overlay); activity-relative
+        // references also need the part trimmed off the front.
+        let ride_time = self.window_start + elapsed;
         match reference.unwrap_or("overlay_start") {
             "time_of_day" => {
                 if let Some(start_ms) = self.start_time_ms {
@@ -1682,9 +1733,9 @@ impl Activity {
                     elapsed
                 }
             }
-            "activity_start" => elapsed,
+            "activity_start" => ride_time,
             "overlay_end" => (overlay_end - elapsed).max(0.0),
-            "activity_end" => (self.total_activity_elapsed - elapsed).max(0.0),
+            "activity_end" => (self.total_activity_elapsed - ride_time).max(0.0),
             "until_custom" => target_s.map(|t| (t - elapsed).max(0.0)).unwrap_or(0.0),
             "since_custom" => target_s.map(|t| (elapsed - t).max(0.0)).unwrap_or(0.0),
             _ => elapsed, // "overlay_start"
@@ -1834,11 +1885,9 @@ impl Activity {
         }
     }
 
-    /// Build (x, y) data arrays for a plot of the given attribute.
-    /// `x_axis` only affects non-course scalar plots: "distance" uses the
-    /// travelled distance as the horizontal axis, anything else uses evenly
-    /// spaced sample indices (i.e. time at constant frame rate).
-    pub fn plot_data(&self, attribute: &str, x_axis: Option<&str>) -> (Vec<f64>, Vec<f64>) {
+    /// Whether a scalar plot of `attribute` uses travelled distance as its
+    /// horizontal axis.
+    fn plots_by_distance(&self, attribute: &str, x_axis: Option<&str>) -> bool {
         // A distance axis needs an actual span to map onto: a stationary ride
         // (indoor, or a track with repeated coords) yields a flat array that
         // would collapse every point onto the left edge, so fall back to
@@ -1847,9 +1896,52 @@ impl Activity {
             (self.distance.first(), self.distance.last()),
             (Some(first), Some(last)) if last > first
         );
-        let distance_based = x_axis == Some("distance") && distance_spans;
+        x_axis == Some("distance") && attribute != ATTR_DISTANCE && distance_spans
+    }
+
+    /// Where each of this activity's frames falls on `whole`'s scalar plot of
+    /// `attribute`, in that plot's data coordinates. `whole` is the untrimmed
+    /// ride (see `whole_ride`); its axis basis decides, since a rider can be
+    /// stationary for the whole trimmed window.
+    pub fn frame_points_on(
+        &self,
+        whole: &Activity,
+        attribute: &str,
+        x_axis: Option<&str>,
+    ) -> Vec<(f64, f64)> {
+        let y = self.plot_data(attribute, None).1;
+        if whole.plots_by_distance(attribute, x_axis) {
+            return self.distance.iter().copied().zip(y).collect();
+        }
+        self.elapsed_seconds
+            .iter()
+            .map(|t| whole.sample_index_at(self.window_start + t))
+            .zip(y)
+            .collect()
+    }
+
+    /// Fractional sample index at ride time `t`, clamped to the series.
+    fn sample_index_at(&self, t: f64) -> f64 {
+        let times = &self.elapsed_seconds;
+        let next = times.partition_point(|&x| x < t);
+        if next == 0 {
+            return 0.0;
+        }
+        if next >= times.len() {
+            return (times.len() - 1) as f64;
+        }
+        let (t0, t1) = (times[next - 1], times[next]);
+        (next - 1) as f64 + (t - t0) / (t1 - t0)
+    }
+
+    /// Build (x, y) data arrays for a plot of the given attribute.
+    /// `x_axis` only affects non-course scalar plots: "distance" uses the
+    /// travelled distance as the horizontal axis, anything else uses evenly
+    /// spaced sample indices (i.e. time at constant frame rate).
+    pub fn plot_data(&self, attribute: &str, x_axis: Option<&str>) -> (Vec<f64>, Vec<f64>) {
+        let distance_based = self.plots_by_distance(attribute, x_axis);
         let scalar = |data: &[f64]| -> (Vec<f64>, Vec<f64>) {
-            if distance_based && attribute != ATTR_DISTANCE && data.len() == self.distance.len() {
+            if distance_based && data.len() == self.distance.len() {
                 (self.distance.clone(), data.to_vec())
             } else {
                 let x: Vec<f64> = (0..data.len()).map(|i| i as f64).collect();
@@ -2246,6 +2338,7 @@ mod tests {
             vars: std::collections::HashMap::new(),
             units: None,
             compact_units: None,
+            plot_scope: None,
         }
     }
 
@@ -3484,6 +3577,61 @@ mod tests {
         assert_eq!(out.get_running(RUN_DISTANCE, mid), out.distance[mid]);
         // Unknown running token resolves to 0.
         assert_eq!(out.get_running("not_a_metric", mid), 0.0);
+    }
+
+    /// A trimmed overlay is a slice of the ride, so counters that measure from
+    /// the activity start must read what they would in an untrimmed render.
+    #[test]
+    fn trimmed_window_keeps_activity_relative_readouts() {
+        let a = linear_activity(100.0, 101); // 1 m of climb per second
+        let full = a
+            .sample_for_scene(&wall_clock_scene(0.0, 100.0, 4), false)
+            .unwrap();
+        let clip = a
+            .sample_for_scene(&wall_clock_scene(60.0, 70.0, 4), false)
+            .unwrap();
+        // Frame 8 of the clip is ride time 62 s — frame 248 of the full render.
+        for name in [RUN_TIME, RUN_DISTANCE] {
+            let (c, f) = (clip.get_running(name, 8), full.get_running(name, 248));
+            assert!((c - f).abs() < 1e-6, "{name}: clip {c}, full {f}");
+        }
+        // Climb is noise-gated, so the two can differ by under the threshold.
+        let (c, f) = (
+            clip.get_running(RUN_ELEVATION_GAIN, 8),
+            full.get_running(RUN_ELEVATION_GAIN, 248),
+        );
+        assert!((c - f).abs() <= ELEVATION_NOISE_THRESHOLD_M, "{c} vs {f}");
+
+        let time = |reference| clip.get_time(Some(reference), Some(5.0), 0.0, 8);
+        assert_eq!(time("activity_start"), 62.0);
+        assert_eq!(time("activity_end"), 38.0);
+        // Overlay-relative references, custom points included, are unaffected.
+        assert_eq!(time("overlay_start"), 2.0);
+        assert_eq!(time("until_custom"), 3.0);
+    }
+
+    #[test]
+    fn whole_ride_is_kept_only_when_trimmed() {
+        let a = linear_activity(100.0, 101);
+        let sample = |start, end| {
+            a.sample_for_scene(&wall_clock_scene(start, end, 30), false)
+                .unwrap()
+        };
+        assert!(sample(0.0, 100.0).whole_ride.is_none());
+
+        let clip = sample(60.0, 70.0);
+        let whole = clip.whole_ride.as_ref().expect("trimmed");
+        // Recording rate (1 Hz), not 30 fps.
+        assert_eq!(whole.data_len(), 100);
+        assert_eq!(whole.route.len(), 101);
+        assert_eq!(clip.route.len(), 11);
+
+        // Frame 75 is ride time 62.5 s: halfway between whole-ride samples, or
+        // 625 m along a distance axis.
+        let on = |axis| clip.frame_points_on(whole, ATTR_ELEVATION, axis)[75];
+        let (x, y) = on(None);
+        assert!((x - 62.5).abs() < 1e-9 && (y - 162.5).abs() < 1e-9);
+        assert!((on(Some("distance")).0 - 625.0).abs() < 1e-6);
     }
 
     #[test]
