@@ -4,6 +4,7 @@
 //! management) live in `src-tauri/src/render/`.
 
 pub mod activity;
+pub mod basemap;
 pub mod chart;
 pub mod color;
 pub mod frame;

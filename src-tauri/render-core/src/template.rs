@@ -311,6 +311,11 @@ impl Element {
                         marker.height = marker.height.map(|v| v * f32f);
                     }
                 }
+                if let Some(b) = c.basemap.as_mut() {
+                    b.road_width = b.road_width.map(|v| v * f32f);
+                    b.radius = b.radius.map(|v| v * f32f);
+                    b.attribution_size = b.attribution_size.map(|v| v * f32f);
+                }
             }
             Element::Meter(c) => {
                 c.x = (c.x as f64 * factor).round() as i32;
@@ -558,6 +563,53 @@ pub struct PlotConfig {
     /// moving through the trimmed part of it). Absent = `scene.plot_scope`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// Course plots only: draw real streets, water and parks from
+    /// OpenStreetMap under the route, like a game minimap. Needs the host to
+    /// supply map data (the desktop app fetches and caches it); without it
+    /// the plot draws as if this were absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basemap: Option<Box<BasemapConfig>>,
+}
+
+/// Look of an OpenStreetMap basemap under a course plot. Colors are hex
+/// (`#rrggbbaa` allowed); widths are authored pixels and scale with the
+/// template. The map always fills the whole plot box; the route still fits
+/// inside the plot's margin.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BasemapConfig {
+    /// Fill behind everything (land). Absent = transparent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<String>,
+    /// Sea, lakes and rivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<String>,
+    /// Parks, woods, golf courses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub park: Option<String>,
+    /// Ordinary streets and bike paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road: Option<String>,
+    /// Primary/secondary/tertiary roads. Absent = `road`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub major_road: Option<String>,
+    /// Motorways and trunk roads. Absent = `major_road`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highway: Option<String>,
+    /// Width of an ordinary street; major roads draw 1.6x, highways 2.2x,
+    /// paths 0.6x.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road_width: Option<f32>,
+    /// Round the map's corners (clips the map, not the route).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f32>,
+    /// "© OpenStreetMap contributors" text size. The ODbL asks for the credit
+    /// wherever the map is shown, so it can be shrunk but not turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution_font: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

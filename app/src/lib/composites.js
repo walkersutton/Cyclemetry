@@ -397,6 +397,7 @@ const SPATIAL_NESTED = {
     line: ['width'],
     point: ['weight', 'edge_width'],
     point_label: ['font_size', 'x_offset', 'y_offset'],
+    basemap: ['road_width', 'radius', 'attribution_size'],
   },
 }
 const BOX_TYPES = ['plot', 'meter', 'gauge', 'rect', 'image']

@@ -198,6 +198,23 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {number} [rotation]
  * @property {'distance'} [x_axis] Horizontal axis basis for non-course plots; absent = evenly spaced by time.
  * @property {'activity'|'overlay'} [scope] Draw the whole activity or only the trimmed overlay window; absent = follow the timeline's "Plots show" choice.
+ * @property {BasemapConfig} [basemap] Course plots only: draw an OpenStreetMap street map under the route.
+ */
+
+/**
+ * Look of the OpenStreetMap basemap under a course plot. Colors are hex.
+ * @typedef {Object} BasemapConfig
+ * @property {string} [land]
+ * @property {string} [water]
+ * @property {string} [park]
+ * @property {string} [road]
+ * @property {string} [major_road]
+ * @property {string} [highway]
+ * @property {number} [road_width] Width of an ordinary street; bigger roads scale from it.
+ * @property {number} [radius] Corner radius the map is clipped to.
+ * @property {number} [attribution_size] Font size of the required OpenStreetMap credit.
+ * @property {string} [attribution_color]
+ * @property {string} [attribution_font]
  */
 
 // Mirrors DEFAULT_GRADIENT_BANDS in src-tauri/src/render/template.rs: descent,

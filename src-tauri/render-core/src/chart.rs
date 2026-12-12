@@ -7,8 +7,9 @@ use skia_safe::{
     Canvas, Color, ISize, ImageInfo, Paint, PaintStyle, PathBuilder, Point, Rect, Typeface,
 };
 
+use crate::basemap::{FeatureKind, GeoBox};
 use crate::color::to_skia_color;
-use crate::template::{CourseMarkerConfig, PlotConfig, PointLabelConfig};
+use crate::template::{BasemapConfig, CourseMarkerConfig, PlotConfig, PointLabelConfig};
 use crate::units;
 
 /// Banded per-segment coloring driven by a second attribute (`color_by`).
@@ -258,6 +259,7 @@ impl ChartCache {
             config,
             geo.as_ref(),
             banding.as_ref(),
+            fonts_dir,
         );
 
         // Load the point-label typeface once (None when no label configured, or on course maps).
@@ -702,6 +704,7 @@ fn render_chart_background(
     config: &PlotConfig,
     geo: Option<&GeoMapping>,
     banding: Option<&Banding>,
+    fonts_dir: &str,
 ) -> skia_safe::Image {
     let DataBounds {
         x_min,
@@ -738,6 +741,11 @@ fn render_chart_background(
             };
         Point::new(px, py)
     };
+
+    // Real streets under the route (course plots with a `basemap`).
+    if let (Some(g), Some(bm)) = (geo, config.basemap.as_ref()) {
+        draw_basemap(canvas, surf_w, surf_h, plot_bounds, g, bm, fonts_dir);
+    }
 
     // Build the line path using PathBuilder (Path is immutable in skia-safe 0.93+)
     let mut pb = PathBuilder::new();
@@ -824,6 +832,135 @@ fn render_chart_background(
     }
 
     surface.image_snapshot()
+}
+
+/// The lon/lat box a course plot's whole surface shows (not just the route's
+/// extent: the map fills the margins and letterbox too).
+fn visible_geo_box(surf_w: i32, surf_h: i32, plot: &PlotBounds, g: &GeoMapping) -> GeoBox {
+    let lon = |px: f32| g.x_min + ((px - plot.left - g.x_off) / g.scale) as f64 / g.cos_lat;
+    let lat = |py: f32| g.y_min + ((plot.bottom - g.y_off - py) / g.scale) as f64;
+    GeoBox {
+        south: lat(surf_h as f32),
+        west: lon(0.0),
+        north: lat(0.0),
+        east: lon(surf_w as f32),
+    }
+}
+
+/// Draw OpenStreetMap streets, water and parks over the whole chart surface,
+/// then the ODbL credit. Missing data (no source, offline) draws only the
+/// land fill, so the template still reads as a map panel.
+fn draw_basemap(
+    canvas: &Canvas,
+    surf_w: i32,
+    surf_h: i32,
+    plot: &PlotBounds,
+    g: &GeoMapping,
+    cfg: &BasemapConfig,
+    fonts_dir: &str,
+) {
+    let full = Rect::from_iwh(surf_w, surf_h);
+    canvas.save();
+    let radius = cfg.radius.unwrap_or(0.0).max(0.0);
+    if radius > 0.0 {
+        canvas.clip_rrect(
+            skia_safe::RRect::new_rect_xy(full, radius, radius),
+            skia_safe::ClipOp::Intersect,
+            true,
+        );
+    }
+    let paint_for = |hex: &str, style: PaintStyle| {
+        let mut p = Paint::default();
+        p.set_anti_alias(true);
+        p.set_color(to_skia_color(hex, None));
+        p.set_style(style);
+        p
+    };
+    if let Some(land) = cfg.land.as_deref() {
+        canvas.draw_rect(full, &paint_for(land, PaintStyle::Fill));
+    }
+
+    let visible = visible_geo_box(surf_w, surf_h, plot, g);
+    let Some(map) = crate::basemap::basemap_for(&visible) else {
+        canvas.restore();
+        return;
+    };
+    let to_px = |(lon, lat): (f64, f64)| g.to_pixel(lon, lat, plot);
+    let path_of = |rings: &[Vec<(f64, f64)>]| {
+        let mut pb = PathBuilder::new();
+        for ring in rings {
+            for (i, &p) in ring.iter().enumerate() {
+                if i == 0 {
+                    pb.move_to(to_px(p));
+                } else {
+                    pb.line_to(to_px(p));
+                }
+            }
+        }
+        pb
+    };
+
+    let road = cfg.road.as_deref().unwrap_or("#5d6275");
+    let major = cfg.major_road.as_deref().unwrap_or(road);
+    let highway = cfg.highway.as_deref().unwrap_or(major);
+    let water = cfg.water.as_deref().unwrap_or("#2b5c8a");
+    let park = cfg.park.as_deref().unwrap_or("#2f4a3a");
+    let w = cfg.road_width.unwrap_or(8.0).max(0.5);
+
+    // Areas first (sea, lakes, parks), then lines thinnest-first so major
+    // roads sit on top at junctions.
+    let layers: [(FeatureKind, &str, f32); 8] = [
+        (FeatureKind::Sea, water, 0.0),
+        (FeatureKind::Water, water, 0.0),
+        (FeatureKind::Park, park, 0.0),
+        (FeatureKind::River, water, w * 1.4),
+        (FeatureKind::Path, road, w * 0.6),
+        (FeatureKind::MinorRoad, road, w),
+        (FeatureKind::MajorRoad, major, w * 1.6),
+        (FeatureKind::Highway, highway, w * 2.2),
+    ];
+    for (kind, color, width) in layers {
+        if kind.is_area() {
+            let fill = paint_for(color, PaintStyle::Fill);
+            for f in map.features.iter().filter(|f| f.kind == kind) {
+                // Each feature fills even-odd on its own so a lake's islands
+                // cut holes, but two overlapping parks don't cancel out.
+                let mut fb = path_of(&f.rings);
+                fb.set_fill_type(skia_safe::PathFillType::EvenOdd);
+                canvas.draw_path(&fb.snapshot(), &fill);
+            }
+        } else {
+            let rings: Vec<Vec<(f64, f64)>> = map
+                .features
+                .iter()
+                .filter(|f| f.kind == kind)
+                .flat_map(|f| f.rings.iter().cloned())
+                .collect();
+            let pb = path_of(&rings);
+            let mut paint = paint_for(color, PaintStyle::Stroke);
+            paint.set_stroke_width(width);
+            paint.set_stroke_cap(skia_safe::PaintCap::Round);
+            paint.set_stroke_join(skia_safe::PaintJoin::Round);
+            canvas.draw_path(&pb.snapshot(), &paint);
+        }
+    }
+
+    // ODbL credit, bottom-right, inside the rounded corner.
+    let size = cfg.attribution_size.unwrap_or(16.0).max(6.0);
+    let font_name = cfg.attribution_font.as_deref().unwrap_or("Arial.ttf");
+    if let Some(tf) = crate::frame::load_typeface(font_name, fonts_dir) {
+        let font = skia_safe::Font::new(tf, size);
+        let (text_w, _) = font.measure_str(crate::basemap::ATTRIBUTION, None);
+        let pad = size * 0.6 + radius * 0.3;
+        let color = cfg.attribution_color.as_deref().unwrap_or("#ffffffb3");
+        canvas.draw_str(
+            crate::basemap::ATTRIBUTION,
+            Point::new(surf_w as f32 - pad - text_w, surf_h as f32 - pad),
+            &font,
+            &paint_for(color, PaintStyle::Fill),
+        );
+    }
+    canvas.restore();
 }
 
 /// Fill the area under the curve with per-band colors, TdF-profile style.
@@ -1292,5 +1429,69 @@ mod tests {
         let cache = cache.expect("course chart cache should build");
         assert!(cache.point_label.is_none());
         assert!(cache.label_typeface.is_none());
+    }
+
+    /// Hands every request the same map: sea west of lon 0.5, one street
+    /// along lat 0.75. Records the box it was asked for in `ASKED`.
+    struct FixedSource;
+    static ASKED: std::sync::Mutex<Option<crate::basemap::GeoBox>> = std::sync::Mutex::new(None);
+
+    impl crate::basemap::BasemapSource for FixedSource {
+        fn basemap(
+            &self,
+            bbox: &crate::basemap::GeoBox,
+            _detail: crate::basemap::Detail,
+        ) -> Option<std::sync::Arc<crate::basemap::Basemap>> {
+            *ASKED.lock().unwrap() = Some(*bbox);
+            let json = r#"{"elements":[
+              {"type":"way","tags":{"natural":"coastline"},
+               "geometry":[{"lat":3,"lon":0.5},{"lat":-2,"lon":0.5}]},
+              {"type":"way","tags":{"highway":"primary"},
+               "geometry":[{"lat":0.75,"lon":-1},{"lat":0.75,"lon":2}]}
+            ]}"#;
+            crate::basemap::Basemap::from_overpass_json(json, bbox)
+                .ok()
+                .map(std::sync::Arc::new)
+        }
+    }
+
+    #[test]
+    fn course_basemap_draws_land_sea_and_streets_under_the_route() {
+        crate::basemap::set_basemap_source(Box::new(FixedSource));
+
+        let config: PlotConfig = serde_json::from_value(serde_json::json!({
+            "id": "map", "value": "course", "x": 0, "y": 0,
+            "width": 200, "height": 200, "margin": 0.1,
+            "color": "#ffffff", "line": {"width": 2},
+            "basemap": {
+                "land": "#000000", "water": "#0000ff", "road": "#00ff00",
+                "road_width": 6, "attribution_font": "/nonexistent.ttf"
+            }
+        }))
+        .unwrap();
+        // Route on the diagonal from (0,0) to (1,1): sea covers its west half.
+        let cache = ChartCache::build(
+            &config,
+            ChartData {
+                x: vec![0.0, 1.0],
+                y: vec![0.0, 1.0],
+                distance: vec![0.0, 10.0],
+                frame_distance: vec![0.0, 10.0],
+                ..ChartData::default()
+            },
+            "/nonexistent/fonts",
+        )
+        .expect("course chart builds");
+        let img = &cache.background;
+        // West edge, away from the street and route: sea.
+        assert_eq!(pixel(img, 5, 150), (255, 0, 0, 255));
+        // East edge low down: land.
+        assert_eq!(pixel(img, 195, 150), (0, 0, 0, 255));
+        // The primary road along lat 0.75, on the land side.
+        let road_y = (200.0 - 20.0 - 0.75 * 160.0) as i32;
+        assert_eq!(pixel(img, 190, road_y), (0, 255, 0, 255));
+        // The map was asked for the whole surface, margins included.
+        let asked = ASKED.lock().unwrap().expect("source was asked");
+        assert!(asked.west <= -0.125 && asked.east >= 1.125, "{asked:?}");
     }
 }

@@ -1,4 +1,5 @@
 mod activity;
+mod basemap;
 mod intervals;
 mod recent;
 mod render;
@@ -854,7 +855,11 @@ fn backend_delete_activity(filename: String) -> Result<(), String> {
 
 #[tauri::command]
 fn backend_dev_clear_cache() -> Result<(), String> {
-    for dir in [uploads_dir(), templates_user_dir()] {
+    for dir in [
+        uploads_dir(),
+        templates_user_dir(),
+        app_data_base().join("basemaps"),
+    ] {
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -2636,6 +2641,11 @@ pub fn run() {
     // The render core can't know per-platform app-data paths; hand it the
     // user fonts dir so load_typeface can find custom fonts.
     render::frame::set_user_fonts_dir(fonts_user_dir());
+    // Course plots with a `basemap` draw OpenStreetMap streets; the core has
+    // no network, so the app fetches (and caches) the map data for it.
+    render_core::basemap::set_basemap_source(Box::new(basemap::OverpassSource::new(
+        app_data_base().join("basemaps"),
+    )));
 
     // On Windows (release), panics produce no visible output — write a crash file
     // to %TEMP% so the user can report it. Also write a startup marker so we know
