@@ -1,1 +1,716 @@
-{}
+{
+  "elements": [
+    {
+      "type": "rect",
+      "id": "vitals-shade",
+      "x": 88,
+      "y": 72,
+      "width": 820,
+      "height": 238,
+      "color": "$shade",
+      "fill_opacity": 0.34,
+      "radius": 22
+    },
+    {
+      "type": "image",
+      "id": "icon-hr",
+      "file": "white_heart.png",
+      "x": 120,
+      "y": 90,
+      "width": 44,
+      "height": 44
+    },
+    {
+      "type": "meter",
+      "id": "bar-hr",
+      "value": "heartrate",
+      "x": 192,
+      "y": 104,
+      "width": 500,
+      "height": 16,
+      "min": "min",
+      "max": "max",
+      "direction": "right",
+      "color": "$pink",
+      "background": "#ffffff",
+      "background_opacity": 0.2,
+      "fill_opacity": 1,
+      "radius": 3
+    },
+    {
+      "type": "rect",
+      "id": "bar-hr-notch",
+      "x": 525,
+      "y": 104,
+      "width": 5,
+      "height": 16,
+      "color": "$shade",
+      "fill_opacity": 0.85
+    },
+    {
+      "type": "value",
+      "id": "value-hr",
+      "value": "heartrate",
+      "x": 836,
+      "y": 112,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 56,
+      "color": "$text",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "label",
+      "id": "unit-hr",
+      "text": "bpm",
+      "x": 848,
+      "y": 112,
+      "font_size": 24,
+      "letter_spacing": 2,
+      "color": "$muted",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "image",
+      "id": "icon-pwr",
+      "file": "bolt.svg",
+      "x": 120,
+      "y": 156,
+      "width": 44,
+      "height": 44
+    },
+    {
+      "type": "meter",
+      "id": "bar-pwr",
+      "value": "power",
+      "x": 192,
+      "y": 170,
+      "width": 500,
+      "height": 16,
+      "min": "min",
+      "max": "max",
+      "direction": "right",
+      "color": "$purple",
+      "background": "#ffffff",
+      "background_opacity": 0.2,
+      "fill_opacity": 1,
+      "radius": 3
+    },
+    {
+      "type": "rect",
+      "id": "bar-pwr-notch",
+      "x": 525,
+      "y": 170,
+      "width": 5,
+      "height": 16,
+      "color": "$shade",
+      "fill_opacity": 0.85
+    },
+    {
+      "type": "value",
+      "id": "value-pwr",
+      "value": "power",
+      "x": 836,
+      "y": 178,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 56,
+      "color": "$text",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "label",
+      "id": "unit-pwr",
+      "text": "W",
+      "x": 848,
+      "y": 178,
+      "font_size": 24,
+      "letter_spacing": 2,
+      "color": "$muted",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "label",
+      "id": "icon-cad",
+      "text": "RPM",
+      "x": 142,
+      "y": 244,
+      "font_size": 24,
+      "letter_spacing": 1,
+      "color": "$teal",
+      "text_align": "center",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "meter",
+      "id": "bar-cad",
+      "value": "cadence",
+      "x": 192,
+      "y": 236,
+      "width": 500,
+      "height": 16,
+      "min": "min",
+      "max": "max",
+      "direction": "right",
+      "color": "$teal",
+      "background": "#ffffff",
+      "background_opacity": 0.2,
+      "fill_opacity": 1,
+      "radius": 3
+    },
+    {
+      "type": "rect",
+      "id": "bar-cad-notch",
+      "x": 525,
+      "y": 236,
+      "width": 5,
+      "height": 16,
+      "color": "$shade",
+      "fill_opacity": 0.85
+    },
+    {
+      "type": "value",
+      "id": "value-cad",
+      "value": "cadence",
+      "x": 836,
+      "y": 244,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 56,
+      "color": "$text",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "label",
+      "id": "unit-cad",
+      "text": "rpm",
+      "x": 848,
+      "y": 244,
+      "font_size": 24,
+      "letter_spacing": 2,
+      "color": "$muted",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "meter",
+      "id": "stars-effort",
+      "value": "heartrate",
+      "x": 3320,
+      "y": 92,
+      "width": 400,
+      "height": 68,
+      "min": "min",
+      "max": "max",
+      "direction": "right",
+      "segments": 5,
+      "segment_shape": "star",
+      "gap": 14,
+      "color": "$text",
+      "background": "#ffffff",
+      "background_opacity": 0.22,
+      "fill_opacity": 1
+    },
+    {
+      "type": "label",
+      "id": "label-effort",
+      "text": "EFFORT",
+      "x": 3296,
+      "y": 126,
+      "font_size": 28,
+      "letter_spacing": 6,
+      "color": "$muted",
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "rect",
+      "id": "speed-shade",
+      "x": 3180,
+      "y": 190,
+      "width": 540,
+      "height": 200,
+      "color": "$shade",
+      "fill_opacity": 0.4,
+      "radius": 22
+    },
+    {
+      "type": "rect",
+      "id": "speed-edge",
+      "x": 3180,
+      "y": 190,
+      "width": 8,
+      "height": 200,
+      "color": "$pink",
+      "radius": 4
+    },
+    {
+      "type": "label",
+      "id": "label-speed",
+      "text": "SPEED",
+      "x": 3220,
+      "y": 236,
+      "font_size": 28,
+      "letter_spacing": 6,
+      "color": "$muted",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-speed",
+      "value": "speed",
+      "x": 3472,
+      "y": 366,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 176,
+      "color": "$text",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "text_align": "right"
+    },
+    {
+      "type": "label",
+      "id": "speed-slash",
+      "text": "/",
+      "x": 3488,
+      "y": 366,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 96,
+      "color": "$muted"
+    },
+    {
+      "type": "value",
+      "id": "value-max-speed",
+      "value": "max_speed",
+      "x": 3530,
+      "y": 366,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 96,
+      "color": "$muted",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "summary_scope": "overlay"
+    },
+    {
+      "type": "label",
+      "id": "unit-speed",
+      "text": "",
+      "x": 3530,
+      "y": 270,
+      "font_size": 28,
+      "letter_spacing": 3,
+      "color": "$pink",
+      "unit_of": "speed",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "rect",
+      "id": "cash-chip",
+      "x": 3220,
+      "y": 452,
+      "width": 54,
+      "height": 36,
+      "color": "$cash",
+      "radius": 6
+    },
+    {
+      "type": "rect",
+      "id": "cash-chip-band",
+      "x": 3220,
+      "y": 462,
+      "width": 54,
+      "height": 7,
+      "color": "$shade",
+      "fill_opacity": 0.55
+    },
+    {
+      "type": "value",
+      "id": "value-distance",
+      "value": "distance",
+      "x": 3296,
+      "y": 470,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 84,
+      "color": "$cash",
+      "decimal_rounding": 1,
+      "tabular_figures": true,
+      "suffix_mode": "auto",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "rect",
+      "id": "bank-chip",
+      "x": 3226,
+      "y": 530,
+      "width": 42,
+      "height": 42,
+      "color": "$purple",
+      "radius": 21
+    },
+    {
+      "type": "label",
+      "id": "bank-chip-plus",
+      "text": "+",
+      "x": 3247,
+      "y": 551,
+      "font_size": 34,
+      "color": "$text",
+      "text_align": "center",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-gain",
+      "value": "running_elevation_gain",
+      "x": 3296,
+      "y": 551,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 84,
+      "color": "$purple_light",
+      "decimal_rounding": 0,
+      "tabular_figures": true,
+      "suffix_mode": "auto",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "rect",
+      "id": "map-panel",
+      "x": 120,
+      "y": 1450,
+      "width": 700,
+      "height": 560,
+      "color": "$map",
+      "fill_opacity": 0.86,
+      "border_color": "#ffffff",
+      "border_width": 4,
+      "border_opacity": 0.3,
+      "radius": 44
+    },
+    {
+      "type": "plot",
+      "id": "map-streets",
+      "value": "course",
+      "x": 148,
+      "y": 1478,
+      "width": 644,
+      "height": 504,
+      "color": "$road",
+      "opacity": 0.55,
+      "margin": 0.05,
+      "scope": "activity",
+      "line": {
+        "width": 34
+      }
+    },
+    {
+      "type": "plot",
+      "id": "map-route",
+      "value": "course",
+      "x": 148,
+      "y": 1478,
+      "width": 644,
+      "height": 504,
+      "color": "$pink",
+      "margin": 0.05,
+      "scope": "activity",
+      "line": {
+        "width": 12
+      }
+    },
+    {
+      "type": "plot",
+      "id": "map-trail",
+      "value": "course",
+      "x": 148,
+      "y": 1478,
+      "width": 644,
+      "height": 504,
+      "color": "$road",
+      "margin": 0.05,
+      "scope": "activity",
+      "line": {
+        "width": 14,
+        "past_opacity": 1,
+        "future_opacity": 0
+      },
+      "point": {
+        "color": "#ffffff",
+        "edge_color": "#0b0716",
+        "edge_width": 8,
+        "weight": 900
+      }
+    },
+    {
+      "type": "rect",
+      "id": "waypoint-diamond",
+      "x": 132,
+      "y": 1382,
+      "width": 26,
+      "height": 26,
+      "color": "$pink",
+      "rotation": 45
+    },
+    {
+      "type": "value",
+      "id": "value-to-go",
+      "value": "distance",
+      "x": 178,
+      "y": 1395,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 64,
+      "color": "$text",
+      "decimal_rounding": 2,
+      "tabular_figures": true,
+      "suffix_mode": "auto",
+      "distance_reference": "overlay_end",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-clock",
+      "value": "time",
+      "x": 128,
+      "y": 2072,
+      "font_size": 40,
+      "letter_spacing": 2,
+      "color": "$text",
+      "time_reference": "time_of_day",
+      "time_format": "hh:mm",
+      "time_12h": true,
+      "time_ampm": true,
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-temp",
+      "value": "temperature",
+      "x": 812,
+      "y": 2072,
+      "font_size": 40,
+      "letter_spacing": 2,
+      "color": "$orange",
+      "decimal_rounding": 0,
+      "suffix_mode": "auto",
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "rect",
+      "id": "race-panel",
+      "x": 3060,
+      "y": 1730,
+      "width": 660,
+      "height": 290,
+      "color": "$shade",
+      "fill_opacity": 0.45,
+      "radius": 22
+    },
+    {
+      "type": "label",
+      "id": "label-time",
+      "text": "RIDE TIME",
+      "x": 3100,
+      "y": 1782,
+      "font_size": 28,
+      "letter_spacing": 6,
+      "color": "$muted",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-time",
+      "value": "time",
+      "x": 3096,
+      "y": 1916,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 132,
+      "color": "$text",
+      "time_format": "hh:mm:ss",
+      "tabular_figures": true
+    },
+    {
+      "type": "label",
+      "id": "label-grade",
+      "text": "GRADE",
+      "x": 3680,
+      "y": 1782,
+      "font_size": 28,
+      "letter_spacing": 6,
+      "color": "$muted",
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "value",
+      "id": "value-grade",
+      "value": "gradient",
+      "x": 3680,
+      "y": 1854,
+      "font": "BebasNeue-Regular.ttf",
+      "font_size": 72,
+      "color": "$orange",
+      "decimal_rounding": 0,
+      "suffix": "%",
+      "tabular_figures": true,
+      "text_align": "right",
+      "vertical_align": "middle"
+    },
+    {
+      "type": "meter",
+      "id": "race-progress",
+      "value": "distance",
+      "x": 3100,
+      "y": 1956,
+      "width": 580,
+      "height": 18,
+      "min": "min",
+      "max": "max",
+      "direction": "right",
+      "gradient": [
+        "$cobalt",
+        "$purple",
+        "$pink",
+        "$orange"
+      ],
+      "background": "#ffffff",
+      "background_opacity": 0.16,
+      "fill_opacity": 1,
+      "radius": 9
+    }
+  ],
+  "scene": {
+    "width": 3840,
+    "height": 2160,
+    "font": "rajdhani-bold.ttf",
+    "color": "$text",
+    "opacity": 1,
+    "vars": {
+      "pink": "#ff3d8b",
+      "purple": "#9b5cff",
+      "purple_light": "#c6a2ff",
+      "teal": "#2ee6c8",
+      "orange": "#ffa24c",
+      "cobalt": "#3a5bff",
+      "cash": "#7fe07a",
+      "text": "#ffffff",
+      "muted": "#ffffffb3",
+      "shade": "#0b0716",
+      "map": "#16112a",
+      "road": "#5d567e"
+    },
+    "editor": {
+      "groups": [
+        {
+          "id": "group-vitals",
+          "name": "vitals",
+          "element_ids": [
+            "vitals-shade",
+            "icon-hr",
+            "bar-hr",
+            "bar-hr-notch",
+            "value-hr",
+            "unit-hr",
+            "icon-pwr",
+            "bar-pwr",
+            "bar-pwr-notch",
+            "value-pwr",
+            "unit-pwr",
+            "icon-cad",
+            "bar-cad",
+            "bar-cad-notch",
+            "value-cad",
+            "unit-cad"
+          ]
+        },
+        {
+          "id": "group-stars",
+          "name": "effort stars",
+          "element_ids": [
+            "stars-effort",
+            "label-effort"
+          ],
+          "composite": true
+        },
+        {
+          "id": "group-speed",
+          "name": "speed / top speed",
+          "element_ids": [
+            "speed-shade",
+            "speed-edge",
+            "label-speed",
+            "value-speed",
+            "speed-slash",
+            "value-max-speed",
+            "unit-speed"
+          ],
+          "composite": true
+        },
+        {
+          "id": "group-cash",
+          "name": "distance",
+          "element_ids": [
+            "cash-chip",
+            "cash-chip-band",
+            "value-distance"
+          ],
+          "composite": true
+        },
+        {
+          "id": "group-bank",
+          "name": "climbed",
+          "element_ids": [
+            "bank-chip",
+            "bank-chip-plus",
+            "value-gain"
+          ],
+          "composite": true
+        },
+        {
+          "id": "group-map",
+          "name": "minimap",
+          "element_ids": [
+            "map-panel",
+            "map-streets",
+            "map-route",
+            "map-trail"
+          ],
+          "composite": true
+        },
+        {
+          "id": "group-waypoint",
+          "name": "distance to go",
+          "element_ids": [
+            "waypoint-diamond",
+            "value-to-go"
+          ]
+        },
+        {
+          "id": "group-world",
+          "name": "clock / temperature",
+          "element_ids": [
+            "value-clock",
+            "value-temp"
+          ]
+        },
+        {
+          "id": "group-race",
+          "name": "ride time panel",
+          "element_ids": [
+            "race-panel",
+            "label-time",
+            "value-time",
+            "label-grade",
+            "value-grade",
+            "race-progress"
+          ],
+          "composite": true
+        }
+      ]
+    }
+  }
+}
