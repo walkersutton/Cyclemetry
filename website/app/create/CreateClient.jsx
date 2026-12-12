@@ -18,7 +18,7 @@ import { exportMp4, ExportCanceled } from './lib/exportVideo'
 import { exportPng } from './lib/exportStill'
 import Dock from './Dock'
 import RideTile from './RideTile'
-import Sheet, { PHONE } from './Sheet'
+import Sheet, { PHONE, WIDE } from './Sheet'
 import {
   buildTimeline,
   overlayFrameAt,
@@ -78,6 +78,22 @@ function formatClock(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** Timecode for the transport readout: m:ss.t */
+function formatTime(seconds) {
+  const tenths = Math.max(0, Math.round(seconds * 10))
+  const s = Math.floor(tenths / 10)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${tenths % 10}`
+}
+
+/**
+ * Keys typed into a field belong to it, not to the editor's shortcuts. Space
+ * also belongs to a focused button or link, which it presses.
+ */
+function ownsKey(el, key) {
+  const fields = 'input, textarea, select, [contenteditable="true"]'
+  return !!el?.closest?.(key === ' ' ? `${fields}, button, a` : fields)
+}
+
 function formatSize(bytes) {
   return bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`
 }
@@ -114,7 +130,16 @@ function UploadTile({ label, hint, accept, file, onPick, onClear, disabled, open
       >
         <span className="tile-text">
           <span className="tile-label">{file ? file : label}</span>
-          <span className="tile-hint">{file ? 'Tap to replace' : hint}</span>
+          <span className="tile-hint">
+            {file ? (
+              <>
+                <span className="phone-only">Tap to replace</span>
+                <span className="wide-only">Click or drop a file to replace</span>
+              </>
+            ) : (
+              hint
+            )}
+          </span>
         </span>
         <span className="tile-cta">{file ? 'Change' : 'Choose'}</span>
       </button>
@@ -283,6 +308,9 @@ export default function CreateClient() {
   const cancelRef = useRef(false)
   const bootedRef = useRef(false)
   const headRef = useRef(null)
+  const clockRef = useRef(null) // the transport's timecode, written per frame like the playhead
+  const liveRef = useRef({}) // the latest handlers, for listeners bound once on window
+  const dragDepthRef = useRef(0)
   const gpxOpenRef = useRef(null) // opens the ride tile's file picker from the stage
   const bgOpenRef = useRef(null) // opens the background's file picker from the dock
   const domainRef = useRef(MAX_OVERLAY_SECONDS)
@@ -307,6 +335,7 @@ export default function CreateClient() {
   const [trimNotice, setTrimNotice] = useState(false) // phones: the cut also shows once as a notice
   const [panel, setPanel] = useState(null) // the dock panel open on phones; wider screens show them all
   const [dropping, setDropping] = useState(false) // a GPX is hovering over the empty stage
+  const [windowDrag, setWindowDrag] = useState(false) // desktop: a file is over the window
   const [status, setStatus] = useState('Starting render engine…')
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(true)
@@ -361,6 +390,7 @@ export default function CreateClient() {
     if (headRef.current) {
       headRef.current.style.left = `${(i / tl.fps / domainRef.current) * 100}%`
     }
+    if (clockRef.current) clockRef.current.textContent = formatTime(i / tl.fps)
   }
 
   function rewind() {
@@ -378,13 +408,23 @@ export default function CreateClient() {
   }
 
   /** Park the playhead on a frame. Scrubbing takes over from the loop. */
-  function seekTo(seconds) {
+  function seekFrame(target) {
     const tl = timelineRef.current
     if (!tl) return
-    const frame = Math.min(Math.max(Math.round(seconds * tl.fps), 0), tl.totalFrames - 1)
+    const frame = Math.min(Math.max(Math.round(target), 0), tl.totalFrames - 1)
     playRef.current.lastIdx = frame
     setPlaying(false)
     setHeadFrame(frame) // the paused-draw effect paints it
+  }
+
+  function seekTo(seconds) {
+    const tl = timelineRef.current
+    if (tl) seekFrame(seconds * tl.fps)
+  }
+
+  /** The frame on screen, whether the loop or the playhead put it there. */
+  function currentFrame() {
+    return playing ? Math.max(playRef.current.lastIdx, 0) : headFrame
   }
 
   /** Both ends of the overlay window come from the one scrub bar. */
@@ -720,6 +760,84 @@ export default function CreateClient() {
     setPanel((current) => (current === id ? null : current))
   }
 
+  /**
+   * A file dropped anywhere on the desktop editor goes where its kind says:
+   * photos and clips become the background, anything else is read as a ride
+   * (the parser sniffs GPX, FIT, and TCX from the bytes, so a missing or odd
+   * extension still works).
+   */
+  function routeDrop(file) {
+    if (busy || progress !== null) return
+    if (/^(image|video)\//.test(file.type)) onBackgroundPicked(file)
+    else onGpxPicked(file)
+  }
+
+  /**
+   * Editor shortcuts, the way a video tool has them: Space plays and pauses,
+   * the arrows step a frame (a second with Shift), Home and End jump to the ends.
+   * Typing in a field is left alone, and so is Space on a focused button.
+   */
+  function onKey(e) {
+    if (!session || progress !== null || e.metaKey || e.ctrlKey || e.altKey) return
+    if (ownsKey(e.target, e.key) || document.querySelector('dialog[open]')) return
+    const fps = timelineRef.current?.fps ?? 30
+    const step = e.shiftKey ? fps : 1
+    if (e.key === ' ') {
+      if (mode === 'video') togglePlay()
+    } else if (e.key === 'ArrowLeft') seekFrame(currentFrame() - step)
+    else if (e.key === 'ArrowRight') seekFrame(currentFrame() + step)
+    else if (e.key === 'Home') seekFrame(0)
+    else if (e.key === 'End') seekFrame(Infinity)
+    else return
+    e.preventDefault()
+  }
+
+  liveRef.current = { routeDrop, onKey }
+
+  // Bound once on window; they read the latest handlers through liveRef.
+  useEffect(() => {
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    const wide = () => window.matchMedia(WIDE).matches
+
+    const onKeyDown = (e) => liveRef.current.onKey(e)
+    const onDragEnter = (e) => {
+      if (!hasFiles(e) || !wide()) return
+      dragDepthRef.current += 1
+      setWindowDrag(true)
+    }
+    const onDragLeave = (e) => {
+      if (!hasFiles(e)) return
+      dragDepthRef.current = Math.max(dragDepthRef.current - 1, 0)
+      if (dragDepthRef.current === 0) setWindowDrag(false)
+    }
+    // Without this the browser opens a dropped file in place of the editor.
+    const onDragOver = (e) => {
+      if (hasFiles(e)) e.preventDefault()
+    }
+    const onDrop = (e) => {
+      if (!hasFiles(e)) return
+      const handled = e.defaultPrevented // a tile or the stage already took it
+      e.preventDefault()
+      dragDepthRef.current = 0
+      setWindowDrag(false)
+      const file = e.dataTransfer.files?.[0]
+      if (file && !handled && wide()) liveRef.current.routeDrop(file)
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [])
+
   const exporting = progress !== null
   const previewAspect = template
     ? `${outputSize(template).width} / ${outputSize(template).height}`
@@ -730,279 +848,342 @@ export default function CreateClient() {
   domainRef.current = domain
   const headSeconds = timeline ? headFrame / timeline.fps : 0
 
+  // Phones lay these out as one column with a dock; wider screens get the
+  // desktop editor (header, activity sidebar, canvas, template and export
+  // sidebar). The .canvas and .side wrappers only group on wide screens: on
+  // phones they're display: contents, so the phone layout sees the same flat
+  // list of children it always has.
   return (
     <div className="create" data-panel={panel ?? undefined}>
       <style>{css}</style>
 
       <header className="head">
-        <a className="head-home phone-only" href="/" aria-label="Cyclemetry home">
+        <a className="head-home" href="/" aria-label="Cyclemetry home">
           <img src="/logo.png" alt="" width="24" height="24" />
+          <span className="head-brand wide-only">Cyclemetry</span>
         </a>
+        <span className="head-sep wide-only" aria-hidden="true" />
         <h1>Create</h1>
-        <span className="head-note wide-only">On device</span>
-        <a className="head-app phone-only" href="/install/">
-          Desktop app
+        <span className="head-note wide-only">Runs on your device. Nothing is uploaded.</span>
+        <a className="head-app" href="/install/">
+          <span className="phone-only">Desktop app</span>
+          <span className="wide-only">Get the desktop app</span>
         </a>
       </header>
 
-      <div className="stage" style={{ '--aspect': previewAspect }}>
-        {/* In still mode the playhead is the only thing that moves the frame, so
-            the loop stays out of it — otherwise the preview and the frame the
-            export takes could drift apart. */}
-        <button
-          type="button"
-          className="preview-hit"
-          hidden={!session}
-          disabled={!session || exporting || mode === 'still'}
-          aria-label={playing ? 'Pause preview' : 'Play preview'}
-          onClick={togglePlay}
-        >
-          <canvas ref={canvasRef} className="preview" style={{ aspectRatio: previewAspect }} />
-          {!playing && !exporting && mode === 'video' && (
-            <span className="preview-glyph" aria-hidden="true">
-              ▶
-            </span>
-          )}
-        </button>
-
-        {/* No ride, nothing on the stage. Showing a stand-in ride here would put
-            numbers on screen that aren't the user's — what the template looks
-            like is the template cards' job. The canvas stays mounted underneath;
-            the refs depend on it. */}
-        {!session && (
+      <main className="canvas">
+        <div className="stage" style={{ '--aspect': previewAspect }}>
+          {/* In still mode the playhead is the only thing that moves the frame, so
+              the loop stays out of it — otherwise the preview and the frame the
+              export takes could drift apart. */}
           <button
             type="button"
-            className={`empty${dropping ? ' empty-drag' : ''}`}
-            style={{ aspectRatio: previewAspect }}
-            disabled={busy}
-            onClick={onStageTap}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setDropping(true)
-            }}
-            onDragLeave={() => setDropping(false)}
-            onDrop={(e) => {
-              e.preventDefault()
-              setDropping(false)
-              const dropped = e.dataTransfer.files?.[0]
-              if (dropped && !busy) onGpxPicked(dropped)
-            }}
+            className="preview-hit"
+            hidden={!session}
+            disabled={!session || exporting || mode === 'still'}
+            aria-label={playing ? 'Pause preview' : 'Play preview'}
+            onClick={togglePlay}
           >
-            <span className="empty-glyph" aria-hidden="true">
-              ↑
-            </span>
-            <span className="empty-text">
-              {busy ? status : 'Add your activity'}
-              {!busy && (
-                <>
-                  <span className="empty-sub wide-only">
-                    Drop a GPX, FIT, or TCX file, or tap to choose
-                  </span>
-                  <span className="empty-sub phone-only">
-                    From a file or Intervals.icu. It stays on your device.
-                  </span>
-                </>
-              )}
-            </span>
+            <canvas ref={canvasRef} className="preview" style={{ aspectRatio: previewAspect }} />
+            {!playing && !exporting && mode === 'video' && (
+              <span className="preview-glyph" aria-hidden="true">
+                ▶
+              </span>
+            )}
           </button>
-        )}
-      </div>
 
-      {templates.length > 0 && (
-        <Sheet
-          title="Template"
-          open={panel === 'template'}
-          onClose={() => closePanel('template')}
-        >
-          {templates.map((t) => (
+          {/* No ride, nothing on the stage. Showing a stand-in ride here would put
+              numbers on screen that aren't the user's — what the template looks
+              like is the template cards' job. The canvas stays mounted underneath;
+              the refs depend on it. */}
+          {!session && (
             <button
-              key={t.id}
               type="button"
-              className={`card${t.id === templateId ? ' card-on' : ''}`}
-              aria-pressed={t.id === templateId}
-              disabled={busy || exporting}
-              onClick={() => {
-                setTemplateId(t.id)
-                setPanel(null)
+              className={`empty${dropping ? ' empty-drag' : ''}`}
+              style={{ aspectRatio: previewAspect }}
+              disabled={busy}
+              onClick={onStageTap}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDropping(true)
+              }}
+              onDragLeave={() => setDropping(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDropping(false)
+                const dropped = e.dataTransfer.files?.[0]
+                if (dropped && !busy) routeDrop(dropped)
               }}
             >
-              <img className="card-thumb" src={t.preview} alt="" />
-              <span className="card-text">
-                <span className="card-name">{t.name}</span>
-                <span className="card-blurb">{t.blurb}</span>
+              <span className="empty-glyph" aria-hidden="true">
+                ↑
+              </span>
+              <span className="empty-text">
+                {busy ? status : 'Add your activity'}
+                {!busy && (
+                  <>
+                    <span className="empty-sub wide-only">
+                      Drop a GPX, FIT, or TCX file anywhere, or click to choose
+                    </span>
+                    <span className="empty-sub phone-only">
+                      From a file or Intervals.icu. It stays on your device.
+                    </span>
+                  </>
+                )}
               </span>
             </button>
-          ))}
-        </Sheet>
-      )}
-
-      {session && overlaySeconds != null && (
-        <div className="timing">
-          <RangeBar
-            domain={domain}
-            start={startSeconds}
-            end={Math.min(overlayEnd, domain)}
-            minLength={MIN_OVERLAY_SECONDS}
-            maxLength={Math.min(MAX_OVERLAY_SECONDS, domain)}
-            lockStart={clipSeconds == null}
-            disabled={exporting}
-            headRef={headRef}
-            onChange={setRange}
-            onSeek={seekTo}
-          />
-          <div className="timing-read">
-            <span>{startSeconds.toFixed(1)}s</span>
-            {mode === 'still' ? (
-              <span className="timing-len">still · {headSeconds.toFixed(1)}s</span>
-            ) : (
-              <span className="timing-len">overlay · {overlaySeconds.toFixed(1)}s</span>
-            )}
-            <span>{overlayEnd.toFixed(1)}s</span>
-          </div>
+          )}
         </div>
-      )}
 
-      {(error || busy) && (
-        <div className={`notice${!error && !session ? ' wide-only' : ''}`}>
-          <p className={error ? 'msg msg-error' : 'msg'} role={error ? 'alert' : undefined}>
-            {error ?? status}
-          </p>
-          {error && (
+        {session && overlaySeconds != null && (
+          <div className="timing">
+            <div className="transport wide-only">
+              <button
+                type="button"
+                className="transport-play"
+                disabled={exporting || mode === 'still'}
+                aria-label={playing ? 'Pause' : 'Play'}
+                onClick={togglePlay}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                  {playing && mode === 'video' ? (
+                    <path d="M3 2h3v10H3zM8 2h3v10H8z" fill="currentColor" />
+                  ) : (
+                    <path d="M3.5 1.8v10.4L12 7z" fill="currentColor" />
+                  )}
+                </svg>
+              </button>
+              <span className="transport-clock">
+                <span ref={clockRef}>{formatTime(headSeconds)}</span>
+                <span className="transport-total"> / {formatTime(seconds)}</span>
+              </span>
+              <span className="transport-hint">
+                {mode === 'still'
+                  ? '← → step a frame · Shift for a second'
+                  : 'Space to play · ← → step a frame'}
+              </span>
+            </div>
+            <RangeBar
+              domain={domain}
+              start={startSeconds}
+              end={Math.min(overlayEnd, domain)}
+              minLength={MIN_OVERLAY_SECONDS}
+              maxLength={Math.min(MAX_OVERLAY_SECONDS, domain)}
+              lockStart={clipSeconds == null}
+              disabled={exporting}
+              headRef={headRef}
+              onChange={setRange}
+              onSeek={seekTo}
+            />
+            <div className="timing-read">
+              <span>{startSeconds.toFixed(1)}s</span>
+              {mode === 'still' ? (
+                <span className="timing-len">still · {headSeconds.toFixed(1)}s</span>
+              ) : (
+                <span className="timing-len">overlay · {overlaySeconds.toFixed(1)}s</span>
+              )}
+              <span>{overlayEnd.toFixed(1)}s</span>
+            </div>
+          </div>
+        )}
+
+        {/* Before a ride loads, the empty stage itself shows what's happening. */}
+        {(error || (busy && session)) && (
+          <div className="notice">
+            <p className={error ? 'msg msg-error' : 'msg'} role={error ? 'alert' : undefined}>
+              {error ?? status}
+            </p>
+            {error && (
+              <button
+                type="button"
+                className="notice-close"
+                aria-label="Dismiss"
+                onClick={() => setError(null)}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+        {trimNotice && !error && !busy && (
+          <div className="notice phone-only">
+            <p className="msg">Using the first {MAX_CLIP_SECONDS} seconds of your clip.</p>
             <button
               type="button"
-              className="notice-close phone-only"
+              className="notice-close"
               aria-label="Dismiss"
-              onClick={() => setError(null)}
+              onClick={() => setTrimNotice(false)}
             >
               ✕
             </button>
+          </div>
+        )}
+      </main>
+
+      <aside className="side side-left" aria-label="Activity and background">
+        <Sheet
+          className="panel-ride"
+          title="Add activity"
+          label="Activity"
+          open={panel === 'ride'}
+          onClose={() => closePanel('ride')}
+        >
+          <RideTile
+            file={gpxName}
+            onPick={onGpxPicked}
+            disabled={busy || exporting}
+            openRef={gpxOpenRef}
+            sheetOpen={panel === 'ride'}
+          />
+        </Sheet>
+
+        <Sheet
+          className="panel-background"
+          title="Background"
+          open={panel === 'background'}
+          onClose={() => closePanel('background')}
+        >
+          <UploadTile
+            label="Background photo or clip"
+            hint={`Optional — clips up to ${MAX_CLIP_SECONDS}s`}
+            accept="image/*,video/*"
+            file={bgName}
+            onPick={onBackgroundPicked}
+            onClear={clearBackground}
+            disabled={busy || exporting}
+            openRef={bgOpenRef}
+          />
+          {trimmedFrom != null && (
+            <p className="msg msg-warn">
+              Your clip is {formatClock(trimmedFrom)} long, so this uses the first{' '}
+              {MAX_CLIP_SECONDS} seconds. The <a href="/install/">desktop app</a> renders the
+              whole thing.
+            </p>
+          )}
+        </Sheet>
+
+        <div className="handoff wide-only">
+          <div className="handoff-text">
+            <strong>Need more than {MAX_CLIP_SECONDS} seconds?</strong>
+            <span>
+              The desktop app renders full rides at up to 4K, syncs to your footage
+              automatically, and exports ProRes or a transparent overlay.
+            </span>
+          </div>
+          <a className="btn-ghost handoff-cta" href="/install/">
+            Get the desktop app
+          </a>
+        </div>
+      </aside>
+
+      <aside className="side side-right" aria-label="Template and export">
+        {templates.length > 0 && (
+          <Sheet
+            className="panel-template"
+            title="Template"
+            open={panel === 'template'}
+            onClose={() => closePanel('template')}
+          >
+            {templates.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`card${t.id === templateId ? ' card-on' : ''}`}
+                aria-pressed={t.id === templateId}
+                disabled={busy || exporting}
+                onClick={() => {
+                  setTemplateId(t.id)
+                  setPanel(null)
+                }}
+              >
+                <img className="card-thumb" src={t.preview} alt="" />
+                <span className="card-text">
+                  <span className="card-name">{t.name}</span>
+                  <span className="card-blurb">{t.blurb}</span>
+                </span>
+              </button>
+            ))}
+          </Sheet>
+        )}
+
+        <div className="panel panel-export">
+          <h2 className="side-label wide-only">Export</h2>
+          {exporting ? (
+            <div className="export">
+              <div className="bar">
+                <div className="bar-fill" style={{ width: `${Math.round(progress * 100)}%` }} />
+              </div>
+              <div className="export-row">
+                <span className="msg">Encoding… {Math.round(progress * 100)}%</span>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => (cancelRef.current = true)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="export">
+              <div className="seg" role="group" aria-label="What to export">
+                <button
+                  type="button"
+                  className={`seg-opt${mode === 'video' ? ' seg-on' : ''}`}
+                  aria-pressed={mode === 'video'}
+                  disabled={!session || busy}
+                  onClick={() => selectMode('video')}
+                >
+                  Video
+                </button>
+                <button
+                  type="button"
+                  className={`seg-opt${mode === 'still' ? ' seg-on' : ''}`}
+                  aria-pressed={mode === 'still'}
+                  disabled={!session || busy}
+                  onClick={() => selectMode('still')}
+                >
+                  Still
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="btn"
+                disabled={!session || busy}
+                onClick={mode === 'still' ? onExportStill : onExportVideo}
+              >
+                {!session
+                  ? 'Export'
+                  : mode === 'still'
+                    ? `Export PNG · ${headSeconds.toFixed(1)}s`
+                    : `Export mp4 · ${seconds.toFixed(1)}s`}
+              </button>
+
+              {!session && <p className="msg wide-only">Add an activity to export.</p>}
+              {session && timeline && (
+                <p className="export-meta wide-only">
+                  {timeline.width} × {timeline.height} · {timeline.fps} fps ·{' '}
+                  {mode === 'still' ? 'PNG' : 'mp4'}
+                </p>
+              )}
+              {session && mode === 'still' && (
+                <p className="msg">
+                  <span className="phone-only">Drag the playhead to pick the frame.</span>
+                  <span className="wide-only">
+                    Drag the playhead or use the arrow keys to pick the frame.
+                  </span>
+                </p>
+              )}
+            </div>
+          )}
+
+          {result && (
+            <a className="btn-ghost btn-block" href={result.url} download={result.name}>
+              Save again · {formatSize(result.size)}
+            </a>
           )}
         </div>
-      )}
-      {trimNotice && !error && !busy && (
-        <div className="notice phone-only">
-          <p className="msg">Using the first {MAX_CLIP_SECONDS} seconds of your clip.</p>
-          <button
-            type="button"
-            className="notice-close"
-            aria-label="Dismiss"
-            onClick={() => setTrimNotice(false)}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      <Sheet
-        className="panel-ride"
-        title="Add activity"
-        open={panel === 'ride'}
-        onClose={() => closePanel('ride')}
-      >
-        <RideTile
-          file={gpxName}
-          onPick={onGpxPicked}
-          disabled={busy || exporting}
-          openRef={gpxOpenRef}
-          sheetOpen={panel === 'ride'}
-        />
-      </Sheet>
-
-      <Sheet
-        className="panel-background"
-        title="Background"
-        open={panel === 'background'}
-        onClose={() => closePanel('background')}
-      >
-        <UploadTile
-          label="Background photo or clip"
-          hint={`Optional — clips up to ${MAX_CLIP_SECONDS}s`}
-          accept="image/*,video/*"
-          file={bgName}
-          onPick={onBackgroundPicked}
-          onClear={clearBackground}
-          disabled={busy || exporting}
-          openRef={bgOpenRef}
-        />
-        {trimmedFrom != null && (
-          <p className="msg msg-warn">
-            Your clip is {formatClock(trimmedFrom)} long, so this uses the first {MAX_CLIP_SECONDS}{' '}
-            seconds. The <a href="/install/">desktop app</a> renders the whole thing.
-          </p>
-        )}
-      </Sheet>
-
-      <div className="panel panel-export">
-      {exporting ? (
-        <div className="export">
-          <div className="bar">
-            <div className="bar-fill" style={{ width: `${Math.round(progress * 100)}%` }} />
-          </div>
-          <div className="export-row">
-            <span className="msg">Encoding… {Math.round(progress * 100)}%</span>
-            <button type="button" className="btn-ghost" onClick={() => (cancelRef.current = true)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        session && (
-        <div className="export">
-          <div className="seg" role="group" aria-label="What to export">
-            <button
-              type="button"
-              className={`seg-opt${mode === 'video' ? ' seg-on' : ''}`}
-              aria-pressed={mode === 'video'}
-              disabled={busy}
-              onClick={() => selectMode('video')}
-            >
-              Video
-            </button>
-            <button
-              type="button"
-              className={`seg-opt${mode === 'still' ? ' seg-on' : ''}`}
-              aria-pressed={mode === 'still'}
-              disabled={busy}
-              onClick={() => selectMode('still')}
-            >
-              Still
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="btn"
-            disabled={!session || busy}
-            onClick={mode === 'still' ? onExportStill : onExportVideo}
-          >
-            {mode === 'still'
-              ? `Export PNG · ${headSeconds.toFixed(1)}s`
-              : `Export mp4 · ${seconds.toFixed(1)}s`}
-          </button>
-
-          {mode === 'still' && <p className="msg">Drag the playhead to pick the frame.</p>}
-        </div>
-        )
-      )}
-
-      {result && (
-        <a className="btn-ghost btn-block" href={result.url} download={result.name}>
-          Save again · {formatSize(result.size)}
-        </a>
-      )}
-      </div>
-
-      <aside className="handoff wide-only">
-        <div className="handoff-text">
-          <strong>Need more than {MAX_CLIP_SECONDS} seconds?</strong>
-          <span>
-            The desktop app renders full rides at up to 4K, syncs to your footage
-            automatically, and exports ProRes or a transparent overlay.
-          </span>
-        </div>
-        <a className="btn-ghost handoff-cta" href="/install/">
-          Get the desktop app
-        </a>
       </aside>
 
       <Dock
@@ -1015,6 +1196,12 @@ export default function CreateClient() {
           { id: 'export', label: 'Export', primary: true, disabled: !session || exporting },
         ]}
       />
+
+      {windowDrag && (
+        <div className="drop-veil wide-only" aria-hidden="true">
+          <span>Drop a ride file, or a photo or clip for the background</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -1060,6 +1247,7 @@ const css = `
   -webkit-tap-highlight-color: transparent;
 }
 .preview-hit:disabled { cursor: default; }
+.preview-hit[hidden] { display: none; }
 .preview {
   display: block;
   width: 100%;
@@ -1456,7 +1644,6 @@ const css = `
 .sheet { display: contents; }
 .panel { display: flex; flex-direction: column; gap: 8px; }
 .panel-export:empty { display: none; }
-.panel-ride + .panel-background { margin-top: -8px; } /* the two tiles read as one group */
 .phone-only, .dock, .sheet-scrim, .sources-closed { display: none; }
 
 /* Phones: an app screen instead of a page. The site nav goes, the preview takes
@@ -1478,6 +1665,7 @@ const css = `
     overflow: hidden;
   }
   .create button:active:not(:disabled) { opacity: 0.7; }
+  .canvas, .side { display: contents; } /* wide-screen groupings only */
 
   .head { flex: none; align-items: center; min-height: 48px; padding: 0 8px 0 16px; }
   .head h1 { flex: 1; font-size: 16px; letter-spacing: -0.01em; }
@@ -1494,7 +1682,6 @@ const css = `
   }
   /* Fit the frame inside the stage whichever way it's short. */
   .preview-hit, .empty { width: min(100cqw, calc(100cqh * var(--aspect))); max-width: none; }
-  .preview-hit[hidden] { display: none; }
 
   .timing { flex: none; order: 1; margin: 0 8px; }
 
@@ -1663,5 +1850,273 @@ const css = `
     border-radius: 50%;
     background: #22C55E;
   }
+}
+
+/* Desktop and tablet: the editor takes the window, laid out like the desktop
+   app. Solid black frame, 8px gaps, one #121212 panel per zone: a header, the
+   activity and background on the left, the canvas with its transport and
+   timeline in the middle, templates and export on the right. The site nav and
+   footer step aside; the header links back to them. */
+@media ${WIDE} {
+  html:has(.create), body:has(.create) { overflow: hidden; }
+  body:has(.create) .nextra-navbar,
+  body:has(.create) footer { display: none !important; }
+
+  .create {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    max-width: none;
+    margin: 0;
+    padding: 8px;
+    display: grid;
+    grid-template-columns: 284px minmax(0, 1fr) 292px;
+    grid-template-rows: 52px minmax(0, 1fr);
+    grid-template-areas:
+      "head head head"
+      "left canvas right";
+    gap: 8px;
+    background: #000;
+    color: #FAFAFA;
+  }
+
+  /* Header */
+  .head {
+    grid-area: head;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 8px 0 14px;
+    border-radius: 10px;
+    background: #121212;
+  }
+  .head-home {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #FAFAFA;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+  }
+  .head-home img { border-radius: 6px; }
+  .head-sep { width: 1px; height: 20px; background: rgba(255,255,255,0.07); }
+  .head h1 { font-size: 14px; font-weight: 500; letter-spacing: 0; color: #A7A7A7; }
+  .head-note { margin-left: auto; font-size: 12px; color: #6F6F6F; }
+  .head-app {
+    display: flex;
+    align-items: center;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: #1C1C1C;
+    color: #FAFAFA;
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background 150ms ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) { .head-app:hover { background: #242424; } }
+
+  /* Sidebars */
+  .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 14px 12px 12px;
+    border-radius: 10px;
+    background: #121212;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #242424 transparent;
+  }
+  .side-left { grid-area: left; }
+  .side-right { grid-area: right; overflow: hidden; }
+  .side-label {
+    margin: 0 0 0 4px;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: #A7A7A7;
+  }
+  .side .panel { gap: 8px; }
+
+  /* Templates scroll; Export stays pinned to the bottom of the panel. */
+  .panel-template {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    margin: -2px -4px 0;
+    padding: 2px 4px 4px;
+    scrollbar-width: thin;
+    scrollbar-color: #242424 transparent;
+  }
+  .panel-template .side-label { position: sticky; top: -2px; z-index: 1; margin: 0; padding: 2px 0 6px 4px; background: #121212; }
+  .panel-export {
+    flex: none;
+    margin: 0 -12px -12px;
+    padding: 14px 12px 12px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+  }
+  .export-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #6F6F6F;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .panel-export .msg { text-align: center; }
+  .btn { min-height: 44px; }
+
+  .handoff {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-top: auto;
+    padding: 14px;
+    background: #1C1C1C;
+  }
+  .handoff-cta { text-align: center; background: #242424; color: #FAFAFA; }
+  @media (hover: hover) and (pointer: fine) { .handoff-cta:hover { background: #2E2E2E; } }
+
+  /* Canvas: the preview fills whatever the window gives it, the transport and
+     timeline sit under it in the same panel. */
+  .canvas {
+    grid-area: canvas;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    background: #121212;
+    overflow: hidden;
+  }
+  .stage {
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+    padding: 24px;
+    border-radius: 0;
+    background: none;
+    container-type: size;
+  }
+  .preview-hit, .empty { width: min(100cqw, calc(100cqh * var(--aspect))); max-width: none; }
+  .preview-hit { border-radius: 8px; box-shadow: 0 8px 40px rgba(0,0,0,0.5); }
+  .empty { gap: 16px; border-radius: 8px; }
+  .empty-glyph { width: 52px; height: 52px; font-size: 20px; }
+  .empty-text { font-size: 15px; }
+  .empty-sub { max-width: 220px; margin: 0 auto; font-size: 13px; line-height: 1.45; }
+
+  .timing {
+    flex: none;
+    gap: 6px;
+    padding: 10px 20px 14px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+    border-radius: 0;
+    background: none;
+  }
+  .transport { display: flex; align-items: center; gap: 12px; }
+  .transport-play {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: #1C1C1C;
+    color: #FAFAFA;
+    cursor: pointer;
+    transition: background 150ms ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) { .transport-play:hover:not(:disabled) { background: #242424; } }
+  .transport-play:disabled { color: #6F6F6F; cursor: not-allowed; }
+  .transport-clock {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: #FAFAFA;
+    font-variant-numeric: tabular-nums;
+  }
+  .transport-total { color: #6F6F6F; font-weight: 400; }
+  .transport-hint { margin-left: auto; font-size: 12px; color: #6F6F6F; }
+  /* A mouse aims finer than a thumb, so the track can sit tighter. */
+  .scrub { padding: 22px 0 8px; }
+  .scrub-seek { top: -22px; height: 22px; }
+  .timing-read { font-family: var(--font-mono); font-size: 11px; }
+
+  /* Status and errors float over the top of the canvas. */
+  .notice {
+    position: absolute;
+    z-index: 2;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 32px);
+    padding: 4px 6px 4px 14px;
+    border-radius: 10px;
+    background: #242424;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  }
+  .notice .msg { padding: 4px 8px 4px 0; color: #A7A7A7; }
+  .notice .msg-error { color: #EF4444; }
+  .notice-close {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: #A7A7A7;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  @media (hover: hover) and (pointer: fine) { .notice-close:hover { background: #2E2E2E; color: #FAFAFA; } }
+
+  /* A file over the window: say where it'll go. The veil never takes the drop;
+     whatever is under the pointer does, and the window catches the rest. */
+  .drop-veil {
+    position: fixed;
+    inset: 8px;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    background: rgba(0,0,0,0.55);
+    box-shadow: inset 0 0 0 2px #DC143C;
+    pointer-events: none;
+  }
+  .drop-veil span {
+    padding: 12px 18px;
+    border-radius: 10px;
+    background: #242424;
+    color: #FAFAFA;
+    font-size: 14px;
+    font-weight: 500;
+  }
+}
+
+/* Narrower desktops and tablets: no room for two sidebars, so templates and
+   export move under the activity column and the canvas keeps its width. */
+@media (min-width: 768px) and (max-width: 1119px) {
+  .create {
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: 52px auto minmax(0, 1fr);
+    grid-template-areas:
+      "head head"
+      "left canvas"
+      "right canvas";
+  }
+  .side-left { overflow: visible; }
+  .handoff { display: none; }
+  .head-note { display: none; }
+  .head-app { margin-left: auto; }
 }
 `

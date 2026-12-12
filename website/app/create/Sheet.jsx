@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'react'
 
 /** Where the app-style layout kicks in; the same width the site nav collapses at. */
 export const PHONE = '(max-width: 767px)'
+/** Everything wider gets the desktop editor: header, two sidebars, and the canvas. */
+export const WIDE = '(min-width: 768px)'
 
 const SLIDE_MS = 250
 /** Past this share of its height a released sheet closes instead of springing back. */
@@ -12,7 +14,8 @@ const DISMISS_RATIO = 0.4
 const FLICK = 0.5
 
 /**
- * A bottom drawer on phones; on wider screens its children just sit on the page.
+ * A bottom drawer on phones; on wider screens its children sit in a sidebar
+ * under `label` (the title, unless that reads as a phone action).
  * Both come from one <dialog>, so file inputs and half-typed state survive it
  * closing, and the modal parts (focus, Escape, Android's back gesture) are the
  * browser's own.
@@ -20,7 +23,7 @@ const FLICK = 0.5
  * Drag it down to dismiss: the sheet follows the finger 1:1, then a transition
  * finishes the move. Both write styles directly, so no drag frame re-renders.
  */
-export default function Sheet({ className = '', title, open, onClose, children }) {
+export default function Sheet({ className = '', title, label, open, onClose, children }) {
   const dialogRef = useRef(null)
   const sheetRef = useRef(null)
   const scrimRef = useRef(null)
@@ -174,6 +177,7 @@ export default function Sheet({ className = '', title, open, onClose, children }
             ✕
           </button>
         </div>
+        <h2 className="side-label wide-only">{label ?? title}</h2>
         {children}
       </div>
     </dialog>
