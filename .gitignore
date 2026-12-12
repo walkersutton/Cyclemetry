@@ -30,6 +30,7 @@ next/
 app/public/preview*.png
 tauri_build.log
 
-# Web companion build artifacts (synced by scripts/sync-wasm-web.mjs)
-website/public/wasm/
-website/public/create/
+# website/public/wasm and website/public/create are build output too, but they're
+# committed: the site's deploy has no Rust/Emscripten toolchain to make them.
+# Rerun `pnpm build:wasm` and commit the result after changing the render core or
+# a web template.
