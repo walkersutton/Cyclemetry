@@ -2939,9 +2939,15 @@ pub fn run() {
                         &edit_redo,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::cut(app, None)?,
+                        // WKWebView only gets ⌘C/⌘V in text fields through
+                        // these native items. The page sees the keydown first,
+                        // so the canvas element shortcuts still win.
+                        &PredefinedMenuItem::copy(app, None)?,
+                        &PredefinedMenuItem::paste(app, None)?,
+                        &PredefinedMenuItem::select_all(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
                         &edit_copy,
                         &edit_paste,
-                        &PredefinedMenuItem::select_all(app, None)?,
                     ],
                 )?;
 
