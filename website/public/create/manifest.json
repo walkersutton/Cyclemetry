@@ -1,0 +1,15 @@
+[
+  {
+    "id": "strava",
+    "name": "Year in Sport",
+    "blurb": "Distance, elevation, time, and your route — a recap card for Stories.",
+    "width": 2160,
+    "height": 3840,
+    "seconds": 3,
+    "fonts": [
+      "Year in Sport Font.otf"
+    ],
+    "template": "/create/templates/strava/template.json",
+    "preview": "/create/templates/strava/preview.jpg"
+  }
+]
