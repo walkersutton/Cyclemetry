@@ -2,9 +2,6 @@
   "elements": [
     {
       "color": "$primary",
-      "fill": {
-        "opacity": 0
-      },
       "height": 1000,
       "id": "plot-0",
       "line": {
@@ -272,6 +269,7 @@
     "editor": {
       "groups": [
         {
+          "composite": true,
           "element_ids": [
             "rect-1",
             "label-3",
@@ -281,6 +279,7 @@
           "name": "speed [KPH]"
         },
         {
+          "composite": true,
           "element_ids": [
             "rect-2",
             "value-2",
@@ -290,6 +289,7 @@
           "name": "speed [MPH]"
         },
         {
+          "composite": true,
           "element_ids": [
             "rect-0",
             "value-5",
@@ -299,6 +299,7 @@
           "name": "cadence [RPM]"
         },
         {
+          "composite": true,
           "element_ids": [
             "rect-3",
             "value-6",
@@ -308,6 +309,7 @@
           "name": "distance to finish"
         },
         {
+          "composite": true,
           "element_ids": [
             "rect-5",
             "label-0",
@@ -319,6 +321,7 @@
           "name": "power fill"
         },
         {
+          "composite": true,
           "element_ids": [
             "rect-4",
             "value-1",

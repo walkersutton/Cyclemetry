@@ -6,14 +6,18 @@ use skia_safe::{
 };
 use std::collections::HashMap;
 
-use crate::render::activity::{ATTR_DISTANCE, ATTR_GEAR, Activity, decode_gear};
-use crate::render::chart::ChartCache;
-use crate::render::color::{hex_with_opacity, lerp_gradient};
-use crate::render::template::{
+use crate::activity::{
+    ATTR_DISTANCE, ATTR_GEAR, ATTR_POWER_TO_WEIGHT, ATTR_TIME, Activity, LAP_FRACTION,
+    LAP_LAPS_TO_GO, RUN_TIME, SUM_TOTAL_TIME, decode_gear, decode_lap_fraction, is_lap_metric,
+    is_summary_metric, running_base_metric, unit_base_metric,
+};
+use crate::chart::{ChartCache, ChartData};
+use crate::color::{hex_with_opacity, lerp_gradient};
+use crate::template::{
     Element, GaugeConfig, ImageConfig, LabelConfig, MeterConfig, PlotConfig, RangeBound,
     RangeKeyword, RectConfig, SceneConfig, Template, ValueConfig,
 };
-use crate::render::units;
+use crate::units;
 
 const ITALIC_SKEW_X: f32 = -0.25;
 
@@ -21,6 +25,7 @@ fn activity_metric_range(
     activity: &Activity,
     metric: &str,
     unit: Option<&str>,
+    rider_weight_kg: Option<f32>,
 ) -> Option<(f64, f64)> {
     if !activity.valid_attributes.contains(&metric.to_string()) {
         return None;
@@ -29,7 +34,7 @@ fn activity_metric_range(
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     for idx in 0..activity.data_len() {
-        let value = conversion.apply(activity.get_scalar(metric, idx));
+        let value = conversion.apply(activity.get_metric(metric, idx, rider_weight_kg));
         if value.is_finite() {
             min = min.min(value);
             max = max.max(value);
@@ -151,10 +156,11 @@ impl OverlayElement for LabelConfig {
         let (text_w, rect) =
             measure_text_with_letter_spacing(&font, &self.text, None, letter_spacing);
         let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
+        let baseline = align_baseline_y(self.y as f32, &font, self.vertical_align.as_deref());
         Some(ElementBounds {
             id: self.id.clone(),
             x: draw_x + rect.left,
-            y: self.y as f32 + rect.top,
+            y: baseline + rect.top,
             w: rect.width(),
             h: rect.height(),
         })
@@ -185,10 +191,11 @@ impl OverlayElement for LabelConfig {
             let text_w =
                 measure_text_with_letter_spacing(&font, &self.text, Some(&paint), letter_spacing).0;
             let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
+            let baseline = align_baseline_y(self.y as f32, &font, self.vertical_align.as_deref());
             draw_text_with_letter_spacing(
                 canvas,
                 &self.text,
-                (draw_x, self.y as f32),
+                (draw_x, baseline),
                 &font,
                 &paint,
                 letter_spacing,
@@ -200,7 +207,25 @@ impl OverlayElement for LabelConfig {
 // ─── Value ─────────────────────────────────────────────────────────────────
 
 impl ValueConfig {
-    fn sample(&self, activity: &Activity, frame_idx: usize) -> f64 {
+    fn sample(&self, activity: &Activity, frame_idx: usize, rider_weight_kg: Option<f32>) -> f64 {
+        if is_summary_metric(&self.value) {
+            return activity.summary_value(&self.value, self.summary_scope.as_deref());
+        }
+        // Lap counters resolve off the gate pre-pass series, not a source
+        // attribute — they read 0 until a start/finish gate is configured.
+        if is_lap_metric(&self.value) {
+            return activity.get_lap(&self.value, frame_idx);
+        }
+        // Running counters (running_time / running_distance / running_elevation_*)
+        // accumulate to the current frame. They aren't raw source attributes, so
+        // resolve them before the valid_attributes gate, checking their base
+        // telemetry attribute's availability instead.
+        if let Some(base) = running_base_metric(&self.value) {
+            if !activity.valid_attributes.iter().any(|a| a == base) {
+                return 0.0;
+            }
+            return activity.get_running(&self.value, frame_idx);
+        }
         if !activity.valid_attributes.contains(&self.value) {
             return 0.0;
         }
@@ -209,8 +234,17 @@ impl ValueConfig {
                 .distance_target
                 .map(|t| units::distance_target_to_m(t, self.unit.as_deref()));
             activity.get_distance(self.distance_reference.as_deref(), target_m, frame_idx)
+        } else if self.value == ATTR_TIME {
+            activity.get_time(
+                self.time_reference.as_deref(),
+                self.time_target,
+                self.hours_offset.unwrap_or(0.0),
+                frame_idx,
+            )
         } else {
-            activity.get_scalar(&self.value, frame_idx)
+            // Resolves W/kg (power_to_weight) from the rider weight; a plain
+            // series lookup for every other metric.
+            activity.get_metric(&self.value, frame_idx, rider_weight_kg)
         }
     }
 }
@@ -231,8 +265,8 @@ impl OverlayElement for ValueConfig {
     }
 
     fn measure(&self, ctx: &ElementCtx, frame_idx: usize) -> Option<ElementBounds> {
-        let raw = self.sample(ctx.activity, frame_idx);
-        let text = format_value(raw, self);
+        let raw = self.sample(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
+        let text = format_value(raw, self, !ctx.activity.laps_completed.is_empty());
         let font_name = self
             .font
             .as_deref()
@@ -245,23 +279,41 @@ impl OverlayElement for ValueConfig {
             .get(font_name)
             .map(|tf| font_from_typeface(tf.clone(), font_size, italic))
             .or_else(|| load_font(font_name, font_size, ctx.fonts_dir, italic))?;
-        let (text_w, rect) = font.measure_str(&text, None);
+        let (natural_w, rect) = font.measure_str(&text, None);
+        let text_w = if self.tabular_figures.unwrap_or(false) {
+            let cell = digit_cell_width(&font, None);
+            measure_tabular_str(&font, &text, None, cell)
+        } else {
+            natural_w
+        };
         let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
+        let baseline = align_baseline_y(self.y as f32, &font, self.vertical_align.as_deref());
         Some(ElementBounds {
             id: self.id.clone(),
             x: draw_x + rect.left,
-            y: self.y as f32 + rect.top,
+            y: baseline + rect.top,
             w: rect.width(),
             h: rect.height(),
         })
     }
 
     fn draw(&self, canvas: &Canvas, ctx: &ElementCtx, frame_idx: usize) {
-        if !ctx.activity.valid_attributes.contains(&self.value) {
+        let available = if is_summary_metric(&self.value) {
+            ctx.activity.has_summary(&self.value)
+        } else if is_lap_metric(&self.value) {
+            // Lap counters resolve off the gate pre-pass, not a source
+            // attribute — always drawable (they read 0 until a gate is set).
+            true
+        } else if let Some(base) = running_base_metric(&self.value) {
+            ctx.activity.valid_attributes.iter().any(|a| a == base)
+        } else {
+            ctx.activity.valid_attributes.contains(&self.value)
+        };
+        if !available {
             return;
         }
-        let raw = self.sample(ctx.activity, frame_idx);
-        let display = format_value(raw, self);
+        let raw = self.sample(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
+        let display = format_value(raw, self, !ctx.activity.laps_completed.is_empty());
 
         let font_name = self
             .font
@@ -279,24 +331,103 @@ impl OverlayElement for ValueConfig {
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(color);
-            let text_w = font.measure_str(&display, Some(&paint)).0;
-            let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
-            canvas.draw_str(&display, (draw_x, self.y as f32), &font, &paint);
+            let baseline = align_baseline_y(self.y as f32, &font, self.vertical_align.as_deref());
+            if self.tabular_figures.unwrap_or(false) {
+                let cell = digit_cell_width(&font, Some(&paint));
+                let text_w = measure_tabular_str(&font, &display, Some(&paint), cell);
+                let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
+                draw_tabular_str(canvas, &display, (draw_x, baseline), &font, &paint, cell);
+            } else {
+                let text_w = font.measure_str(&display, Some(&paint)).0;
+                let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
+                canvas.draw_str(&display, (draw_x, baseline), &font, &paint);
+            }
         }
     }
 }
 
 // ─── Plot ──────────────────────────────────────────────────────────────────
 
+/// Linearly resample `series` (aligned with monotonic `src_dist`) onto the
+/// `dst_dist` grid. Used to carry a per-frame metric series onto the
+/// source-density route vertices of a course plot. Endpoints clamp; a
+/// length mismatch returns empty (which disables banding downstream).
+fn resample_by_distance(series: &[f64], src_dist: &[f64], dst_dist: &[f64]) -> Vec<f64> {
+    if series.is_empty() || src_dist.len() != series.len() {
+        return Vec::new();
+    }
+    dst_dist
+        .iter()
+        .map(|&d| {
+            let i = src_dist.partition_point(|&s| s < d);
+            if i == 0 {
+                return series[0];
+            }
+            if i >= src_dist.len() {
+                return series[series.len() - 1];
+            }
+            let (d0, d1) = (src_dist[i - 1], src_dist[i]);
+            let t = if d1 > d0 { (d - d0) / (d1 - d0) } else { 0.0 };
+            series[i - 1] + (series[i] - series[i - 1]) * t
+        })
+        .collect()
+}
+
 impl OverlayElement for PlotConfig {
     fn build_chart(&self, activity: &Activity, fonts_dir: &str) -> Option<ChartCache> {
-        let (x_data, y_data) = activity.plot_data(&self.value);
-        let distance_data = if self.value == crate::render::activity::ATTR_COURSE {
-            activity.distance.clone()
+        // What gets drawn can be the whole ride while the frames cover only the
+        // trimmed window; untrimmed, the two are the same series.
+        let whole_ride = activity
+            .whole_ride
+            .as_deref()
+            .filter(|_| self.shows_whole_activity());
+        let plotted = whole_ride.unwrap_or(activity);
+        let (x, y) = plotted.plot_data(&self.value, self.x_axis.as_deref());
+        let is_course = self.value == crate::activity::ATTR_COURSE;
+        // `distance_data` is the distance axis of the plotted geometry, so for a
+        // course it must align with the source-density route, not the frame grid.
+        // `frame_distance` is how far the rider has travelled at each frame, and
+        // is what locates them along that route.
+        let (distance, frame_distance) = if is_course {
+            (plotted.route_distance.clone(), activity.distance.clone())
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
-        ChartCache::build(self, x_data, y_data, distance_data, fonts_dir)
+        // A scalar plot normally has one vertex per frame. Drawn over the whole
+        // ride it doesn't, so each frame's spot on the curve is given outright.
+        let frame_points = match whole_ride {
+            Some(whole) if !is_course => {
+                activity.frame_points_on(whole, &self.value, self.x_axis.as_deref())
+            }
+            _ => Vec::new(),
+        };
+        // Metric series are per-frame, but a course's geometry is the
+        // source-density route — resample the color series onto each route
+        // vertex by travelled distance so banding aligns with `x_data`.
+        let color = self
+            .color_by
+            .as_ref()
+            .map(|cb| {
+                let series = plotted.plot_data(cb.attr(), None).1;
+                if is_course {
+                    resample_by_distance(&series, &plotted.distance, &plotted.route_distance)
+                } else {
+                    series
+                }
+            })
+            .unwrap_or_default();
+        ChartCache::build(
+            self,
+            ChartData {
+                x,
+                y,
+                distance,
+                frame_distance,
+                frame_points,
+                color,
+            },
+            fonts_dir,
+        )
     }
 
     fn measure(&self, _ctx: &ElementCtx, _frame_idx: usize) -> Option<ElementBounds> {
@@ -364,8 +495,9 @@ impl OverlayElement for PlotConfig {
 // ─── Meter ─────────────────────────────────────────────────────────────────
 
 impl MeterConfig {
-    fn range(&self, activity: &Activity) -> (f64, f64) {
-        let dynamic_range = activity_metric_range(activity, &self.value, self.unit.as_deref());
+    fn range(&self, activity: &Activity, rider_weight_kg: Option<f32>) -> (f64, f64) {
+        let dynamic_range =
+            activity_metric_range(activity, &self.value, self.unit.as_deref(), rider_weight_kg);
         (
             resolve_range_bound(&self.min, dynamic_range, 0.0),
             resolve_range_bound(&self.max, dynamic_range, 1.0),
@@ -381,14 +513,14 @@ impl MeterConfig {
     }
 
     /// Current fill fraction in [0, 1] for this frame.
-    fn fraction(&self, activity: &Activity, frame_idx: usize) -> f32 {
+    fn fraction(&self, activity: &Activity, frame_idx: usize, rider_weight_kg: Option<f32>) -> f32 {
         if !activity.valid_attributes.contains(&self.value) {
             return 0.0;
         }
-        let raw = activity.get_scalar(&self.value, frame_idx);
+        let raw = activity.get_metric(&self.value, frame_idx, rider_weight_kg);
         let (conv, _) = units::resolve(&self.value, self.unit.as_deref());
         let v = conv.apply(raw);
-        let (min, max) = self.range(activity);
+        let (min, max) = self.range(activity, rider_weight_kg);
         let span = max - min;
         if span.abs() < f64::EPSILON {
             return 0.0;
@@ -497,7 +629,7 @@ impl MeterConfig {
         let tick_w = self.scale_tick_width.unwrap_or(1.0);
         let offset = self.scale_offset.unwrap_or(8.0);
         let suffix = self.scale_suffix.as_deref().unwrap_or("");
-        let (min, max) = self.range(ctx.activity);
+        let (min, max) = self.range(ctx.activity, ctx.scene.rider_weight_kg);
 
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
@@ -725,7 +857,7 @@ impl OverlayElement for MeterConfig {
         paint.set_anti_alias(true);
 
         if let Some(n) = self.segments.filter(|n| *n >= 1) {
-            let frac = self.fraction(ctx.activity, frame_idx);
+            let frac = self.fraction(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
             self.draw_segmented(canvas, &mut paint, n, frac, radius);
             self.draw_border(canvas, &mut paint, radius);
             self.draw_scale(canvas, ctx, false);
@@ -751,7 +883,7 @@ impl OverlayElement for MeterConfig {
         self.draw_scale(canvas, ctx, true);
 
         // Fill.
-        let frac = self.fraction(ctx.activity, frame_idx);
+        let frac = self.fraction(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
         if frac > 0.0 {
             let fr = self.fill_rect(frac);
 
@@ -831,22 +963,23 @@ impl OverlayElement for MeterConfig {
 // ─── Gauge ─────────────────────────────────────────────────────────────────
 
 impl GaugeConfig {
-    fn range(&self, activity: &Activity) -> (f64, f64) {
-        let dynamic_range = activity_metric_range(activity, &self.value, self.unit.as_deref());
+    fn range(&self, activity: &Activity, rider_weight_kg: Option<f32>) -> (f64, f64) {
+        let dynamic_range =
+            activity_metric_range(activity, &self.value, self.unit.as_deref(), rider_weight_kg);
         (
             resolve_range_bound(&self.min, dynamic_range, 0.0),
             resolve_range_bound(&self.max, dynamic_range, 1.0),
         )
     }
 
-    fn fraction(&self, activity: &Activity, frame_idx: usize) -> f32 {
+    fn fraction(&self, activity: &Activity, frame_idx: usize, rider_weight_kg: Option<f32>) -> f32 {
         if !activity.valid_attributes.contains(&self.value) {
             return 0.0;
         }
-        let raw = activity.get_scalar(&self.value, frame_idx);
+        let raw = activity.get_metric(&self.value, frame_idx, rider_weight_kg);
         let (conv, _) = units::resolve(&self.value, self.unit.as_deref());
         let v = conv.apply(raw);
-        let (min, max) = self.range(activity);
+        let (min, max) = self.range(activity, rider_weight_kg);
         let span = max - min;
         if span.abs() < f64::EPSILON {
             return 0.0;
@@ -894,12 +1027,12 @@ impl OverlayElement for GaugeConfig {
         }
         let start = self.start_angle.unwrap_or(135.0);
         let sweep = self.sweep_angle.unwrap_or(270.0);
-        let frac = self.fraction(ctx.activity, frame_idx);
+        let frac = self.fraction(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
 
         // Background circle.
         if let Some(bg_op) = self.background_opacity.filter(|&op| op > 0.0) {
             let bg_str = self.background_color.as_deref().unwrap_or("#000000");
-            let (r2, g2, b2, _) = crate::render::color::parse_hex_color(bg_str);
+            let (r2, g2, b2, _) = crate::color::parse_hex_color(bg_str);
             let alpha = (bg_op.clamp(0.0, 1.0) * 255.0) as u8;
             let mut bg_paint = Paint::default();
             bg_paint.set_anti_alias(true);
@@ -1243,19 +1376,42 @@ pub struct CropRect {
     pub h: u32,
 }
 
+/// A supersampled sub-view of the scene, in the scene's own pixel coordinates.
+/// Used by the zoomed preview: render only the visible window (`vx,vy,vw,vh`)
+/// but rasterise it into an `out_w × out_h` surface — so vector draws (text) are
+/// re-rasterised crisply at the zoomed resolution while cost stays bounded by the
+/// viewport, not the zoom level. Pre-rasterised content (chart backgrounds,
+/// images) is bitmap-scaled and so softens past its native resolution.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewTransform {
+    pub vx: f32,
+    pub vy: f32,
+    pub vw: f32,
+    pub vh: f32,
+    pub out_w: u32,
+    pub out_h: u32,
+}
+
 /// Render a single video frame and return raw BGRA bytes.
 ///
 /// `crop`: when `Some`, the surface is sized to the crop window and the canvas
 /// is translated so all absolute-coordinate draws (base image, charts, text)
-/// land correctly while only the window is captured. `None` = full frame
-/// (preview path).
+/// land correctly while only the window is captured. `None` = full frame.
+///
+/// `view`: when `Some`, takes precedence over `crop` — renders the supersampled
+/// sub-view described above (zoomed preview path). The cache/template are used at
+/// their existing (un-zoomed) scale; the canvas scale does the magnification.
 pub fn render_frame(
     frame_idx: usize,
     cache: &SceneCache,
     activity: &Activity,
     template: &Template,
     crop: Option<&CropRect>,
+    view: Option<&ViewTransform>,
 ) -> Vec<u8> {
+    if let Some(v) = view {
+        return render_view(frame_idx, cache, activity, template, v);
+    }
     let (w, h, ox, oy) = match crop {
         Some(c) => (c.w as i32, c.h as i32, c.x, c.y),
         None => (cache.width as i32, cache.height as i32, 0, 0),
@@ -1309,6 +1465,58 @@ pub fn render_frame(
         }
     } // surface dropped here → releases the &mut pixels borrow
 
+    pixels
+}
+
+/// Render a supersampled sub-view (zoomed preview). Surface is `out_w × out_h`;
+/// the canvas is scaled so the scene window `(vx,vy,vw,vh)` fills it, then drawn
+/// with absolute scene coordinates unchanged. Text re-rasterises crisply at the
+/// magnified scale; the (transparent) base image is skipped — the zeroed buffer
+/// already provides transparency.
+fn render_view(
+    frame_idx: usize,
+    cache: &SceneCache,
+    activity: &Activity,
+    template: &Template,
+    v: &ViewTransform,
+) -> Vec<u8> {
+    let w = v.out_w.max(1) as i32;
+    let h = v.out_h.max(1) as i32;
+    let info = ImageInfo::new(
+        ISize::new(w, h),
+        skia_safe::ColorType::BGRA8888,
+        skia_safe::AlphaType::Premul,
+        None,
+    );
+    let row_bytes = (w * 4) as usize;
+    let mut pixels = vec![0u8; (h as usize) * row_bytes];
+    {
+        let mut surface =
+            skia_safe::surfaces::wrap_pixels(&info, &mut pixels, Some(row_bytes), None)
+                .expect("Skia surface");
+        let canvas = surface.canvas();
+
+        // Map the scene window onto the output surface: scale so vw→out_w, then
+        // shift the window origin to (0,0). Draw calls keep absolute coords.
+        let sx = v.out_w as f32 / v.vw.max(1.0);
+        let sy = v.out_h as f32 / v.vh.max(1.0);
+        canvas.scale((sx, sy));
+        canvas.translate((-v.vx, -v.vy));
+
+        let ctx = ElementCtx {
+            activity,
+            scene: &template.scene,
+            typefaces: &cache.typefaces,
+            charts: &cache.charts,
+            fonts_dir: "",
+            images: &cache.images,
+        };
+        for idx in template.layer_order() {
+            if let Some(el) = template.elements.get(idx) {
+                el.as_overlay().draw(canvas, &ctx, frame_idx);
+            }
+        }
+    }
     pixels
 }
 
@@ -1427,13 +1635,21 @@ fn render_base_frame(w: u32, h: u32) -> Result<skia_safe::Image, String> {
 
 // ─── Font loading ──────────────────────────────────────────────────────────
 
+/// User-installed custom fonts directory, injected by the host application at
+/// startup (the core crate has no notion of per-platform app-data paths).
+static USER_FONTS_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_user_fonts_dir(dir: std::path::PathBuf) {
+    let _ = USER_FONTS_DIR.set(dir);
+}
+
 pub(crate) fn load_typeface(font_name: &str, fonts_dir: &str) -> Option<Typeface> {
     let mgr = FontMgr::default();
     // Bundled fonts first, then user-installed custom fonts.
-    let candidates = [
-        std::path::PathBuf::from(format!("{fonts_dir}/{font_name}")),
-        crate::fonts_user_dir().join(font_name),
-    ];
+    let mut candidates = vec![std::path::PathBuf::from(format!("{fonts_dir}/{font_name}"))];
+    if let Some(user_dir) = USER_FONTS_DIR.get() {
+        candidates.push(user_dir.join(font_name));
+    }
     for path in candidates {
         if let Ok(bytes) = std::fs::read(&path) {
             let data = skia_safe::Data::new_copy(&bytes);
@@ -1492,6 +1708,26 @@ fn align_x(base_x: f32, text_width: f32, align: Option<&str>) -> f32 {
     }
 }
 
+/// Convert an authored y into the Skia baseline per `vertical_align`.
+/// Uses font metrics (not per-frame glyph bounds) so the baseline stays put
+/// as the text changes. "middle" centers on cap height, which optically
+/// centers digits — the dominant case for metric values.
+fn align_baseline_y(base_y: f32, font: &Font, align: Option<&str>) -> f32 {
+    let (_, metrics) = font.metrics();
+    // cap_height is 0 when the typeface doesn't report it — approximate with ascent.
+    let cap = if metrics.cap_height > 0.0 {
+        metrics.cap_height
+    } else {
+        -metrics.ascent
+    };
+    match align.unwrap_or("baseline") {
+        "top" => base_y + cap,
+        "middle" => base_y + cap / 2.0,
+        "bottom" => base_y - metrics.descent,
+        _ => base_y, // "baseline" default
+    }
+}
+
 fn measure_text_with_letter_spacing(
     font: &Font,
     text: &str,
@@ -1530,36 +1766,241 @@ fn draw_text_with_letter_spacing(
     }
 }
 
+// ─── Tabular figures (fixed-width digits) ───────────────────────────────────
+// A value that changes each frame reflows because proportional digits have
+// different advances ('1' is narrow, '0' wide), so the string width — and any
+// trailing suffix — jitters. Tabular rendering gives every ASCII digit the
+// advance of the widest digit (centering the glyph in that cell), leaving other
+// glyphs natural. `measure_tabular_str` mirrors `draw_tabular_str`'s layout
+// exactly so alignment stays correct.
+
+/// The tabular cell width: the widest advance among ASCII digits `0`–`9`.
+fn digit_cell_width(font: &Font, paint: Option<&Paint>) -> f32 {
+    let mut cell = 0.0f32;
+    for d in b'0'..=b'9' {
+        let adv = font
+            .measure_str((d as char).encode_utf8(&mut [0u8; 1]), paint)
+            .0;
+        if adv > cell {
+            cell = adv;
+        }
+    }
+    cell
+}
+
+/// Width of `text` with each ASCII digit occupying `cell` and every other glyph
+/// its natural advance.
+fn measure_tabular_str(font: &Font, text: &str, paint: Option<&Paint>, cell: f32) -> f32 {
+    let mut buf = [0u8; 4];
+    text.chars().fold(0.0f32, |w, ch| {
+        if ch.is_ascii_digit() {
+            w + cell
+        } else {
+            w + font.measure_str(ch.encode_utf8(&mut buf), paint).0
+        }
+    })
+}
+
+/// Draw `text` with each ASCII digit centered in a fixed `cell` advance and
+/// other glyphs at natural width.
+fn draw_tabular_str(
+    canvas: &Canvas,
+    text: &str,
+    origin: (f32, f32),
+    font: &Font,
+    paint: &Paint,
+    cell: f32,
+) {
+    let (mut x, y) = origin;
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let s = ch.encode_utf8(&mut buf);
+        let adv = font.measure_str(&*s, Some(paint)).0;
+        if ch.is_ascii_digit() {
+            // Center the digit glyph within its uniform cell.
+            canvas.draw_str(&*s, (x + (cell - adv) / 2.0, y), font, paint);
+            x += cell;
+        } else {
+            canvas.draw_str(&*s, (x, y), font, paint);
+            x += adv;
+        }
+    }
+}
+
 // ─── Value formatting ──────────────────────────────────────────────────────
 
-fn format_value(raw: f64, cfg: &ValueConfig) -> String {
+fn format_value(raw: f64, cfg: &ValueConfig, gate_configured: bool) -> String {
+    let suffix = resolve_suffix(cfg);
+    let append = |text: String| match &suffix {
+        Some(s) => format!("{text}{s}"),
+        None => text,
+    };
+
+    // Race countdown never reads "0" (broadcast style): the bell lap shows
+    // LAST LAP and everything after the finish crossing shows FINISH, both
+    // replacing the number and its suffix. Without a configured gate the
+    // metric stays a plain numeric 0 so the editor state is honest.
+    if cfg.value == LAP_LAPS_TO_GO && gate_configured {
+        return match raw.round() as i64 {
+            n if n <= 0 => "FINISH".to_string(),
+            1 => "LAST LAP".to_string(),
+            n => append(n.to_string()),
+        };
+    }
+
     if cfg.value == ATTR_GEAR {
         let text = decode_gear(raw)
             .map(|(front, rear)| format!("{front}x{rear}"))
             .unwrap_or_else(|| "0x0".to_string());
-        return match &cfg.suffix {
-            Some(s) => format!("{text}{s}"),
-            None => text,
-        };
+        return append(text);
     }
 
-    // Convert from the GPX-native unit. Value elements do not auto-append a
+    if cfg.value == LAP_FRACTION {
+        let (lap, total) = decode_lap_fraction(raw);
+        return append(format!("{lap}/{total}"));
+    }
+
+    if cfg.value == ATTR_TIME || cfg.value == SUM_TOTAL_TIME || cfg.value == RUN_TIME {
+        let text = format_time(
+            raw,
+            cfg.time_format.as_deref(),
+            cfg.decimal_rounding,
+            cfg.time_12h.unwrap_or(false),
+            cfg.time_ampm.unwrap_or(false),
+        );
+        return append(text);
+    }
+
+    // Convert from the GPX-native unit. Summary metrics (e.g. total_distance,
+    // elevation_gain) borrow their base metric's unit table so km/mi/ft all
+    // work exactly as on the live value. Value elements do not auto-append a
     // unit suffix; the optional manual `suffix` field is applied below.
-    let (conv, _) = units::resolve(&cfg.value, cfg.unit.as_deref());
+    let unit_attr = unit_base_metric(&cfg.value);
+    let (conv, _) = units::resolve(unit_attr, cfg.unit.as_deref());
     let v = conv.apply(raw);
 
-    // Decimal rounding
-    let text = match cfg.decimal_rounding {
-        Some(0) => format!("{}", v.round() as i64),
-        Some(n) if n > 0 => format!("{:.prec$}", v, prec = n as usize),
-        _ => format!("{}", v.round() as i64),
+    // Decimal rounding. W/kg is fractional by nature, so it defaults to one
+    // decimal place when the template doesn't specify a rounding.
+    let default_decimals = if cfg.value == ATTR_POWER_TO_WEIGHT {
+        1
+    } else {
+        0
+    };
+    let decimals = cfg
+        .decimal_rounding
+        .filter(|&n| n >= 0)
+        .unwrap_or(default_decimals);
+    let text = if decimals == 0 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{:.prec$}", v, prec = decimals as usize)
     };
 
-    // Suffix
-    match &cfg.suffix {
-        Some(s) => format!("{text}{s}"),
-        None => text,
+    append(text)
+}
+
+/// Resolve a value element's trailing suffix per its `suffix_mode`:
+/// - `"none"` → no suffix
+/// - `"auto"` → unit-derived label that tracks the unit picker (e.g. " km",
+///   " mph", " W", " bpm"); summary metrics borrow their base metric's label
+/// - `"custom"` or absent → the manual `suffix` string if any (absent keeps
+///   pre-`suffix_mode` templates rendering their manual suffix unchanged)
+fn resolve_suffix(cfg: &ValueConfig) -> Option<String> {
+    match cfg.suffix_mode.as_deref() {
+        Some("none") => None,
+        Some("auto") => {
+            let unit_attr = unit_base_metric(&cfg.value);
+            units::display_suffix(unit_attr, cfg.unit.as_deref())
+                .map(|s| units::compact_unit(&s, cfg.compact_units.unwrap_or(false)))
+        }
+        _ => cfg.suffix.clone().filter(|s| !s.is_empty()),
     }
+}
+
+/// Format raw seconds into a human-readable string.
+/// `fmt`: "hh:mm:ss" | "hh:mm" | "mm:ss" | "h m" | "h" | "m" | "s" (default).
+/// `twelve_hour`: convert 24h → 12h for clock formats.
+/// `show_ampm`: append " AM"/" PM" suffix (only when `twelve_hour` is true).
+fn format_time(
+    raw: f64,
+    fmt: Option<&str>,
+    rounding: Option<i32>,
+    twelve_hour: bool,
+    show_ampm: bool,
+) -> String {
+    match fmt.unwrap_or("hh:mm:ss") {
+        "hh:mm:ss" | "hms" => {
+            let secs = raw.abs() as i64;
+            let h24 = secs / 3600;
+            let m = (secs % 3600) / 60;
+            let s = secs % 60;
+            let (h, ampm) = clock_hour(h24, twelve_hour, show_ampm);
+            if h24 >= 1 || twelve_hour {
+                format!("{h}:{m:02}:{s:02}{ampm}")
+            } else {
+                format!("{m}:{s:02}")
+            }
+        }
+        "hh:mm" => {
+            let secs = raw.abs() as i64;
+            let h24 = secs / 3600;
+            let m = (secs % 3600) / 60;
+            let (h, ampm) = clock_hour(h24, twelve_hour, show_ampm);
+            format!("{h}:{m:02}{ampm}")
+        }
+        "mm:ss" | "ms" => {
+            let secs = raw.abs() as i64;
+            let m = secs / 60;
+            let s = secs % 60;
+            format!("{m}:{s:02}")
+        }
+        "h m" | "hm" => {
+            // Compact "2h 34m"; drop the hours part entirely when it's zero.
+            let secs = raw.abs() as i64;
+            let h = secs / 3600;
+            let m = (secs % 3600) / 60;
+            if h > 0 {
+                format!("{h}h {m}m")
+            } else {
+                format!("{m}m")
+            }
+        }
+        "h" => {
+            let v = raw / 3600.0;
+            match rounding {
+                Some(n) if n > 0 => format!("{:.prec$}", v, prec = n as usize),
+                _ => format!("{:.1}", v),
+            }
+        }
+        "m" => {
+            let v = raw / 60.0;
+            match rounding {
+                Some(n) if n > 0 => format!("{:.prec$}", v, prec = n as usize),
+                _ => format!("{:.1}", v),
+            }
+        }
+        _ => {
+            // "s" or anything else — raw seconds
+            match rounding {
+                Some(0) => format!("{}", raw.round() as i64),
+                Some(n) if n > 0 => format!("{:.prec$}", raw, prec = n as usize),
+                _ => format!("{}", raw.round() as i64),
+            }
+        }
+    }
+}
+
+/// Returns the display hour and optional AM/PM suffix string.
+/// When `twelve_hour` is false, returns (h24, "").
+fn clock_hour(h24: i64, twelve_hour: bool, show_ampm: bool) -> (i64, String) {
+    if !twelve_hour {
+        return (h24, String::new());
+    }
+    let ampm = if h24 % 24 < 12 { " AM" } else { " PM" };
+    let h12 = h24 % 12;
+    let h12 = if h12 == 0 { 12 } else { h12 };
+    let suffix = if show_ampm { ampm } else { "" };
+    (h12, suffix.to_string())
 }
 
 // ─── Image element ─────────────────────────────────────────────────────────
@@ -1663,7 +2104,7 @@ impl OverlayElement for ImageConfig {
 
 /// Resolve an asset filename against an ordered list of search directories.
 /// Checks absolute path first, then each directory in order.
-pub(crate) fn resolve_asset_path(file: &str, search_dirs: &[&str]) -> Option<std::path::PathBuf> {
+pub fn resolve_asset_path(file: &str, search_dirs: &[&str]) -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(file);
     if p.is_absolute() && p.exists() {
         return Some(p.to_path_buf());
@@ -1753,7 +2194,298 @@ fn load_svg_image(path: &std::path::Path) -> Option<skia_safe::Image> {
 
 #[cfg(test)]
 mod tests {
-    use crate::render::template::Template;
+    use crate::template::Template;
+
+    /// The laps_to_go countdown never displays "0" during a race: the bell
+    /// lap reads LAST LAP and anything past the finish crossing reads FINISH
+    /// (both drop the manual suffix). Numbers ≥ 2 keep the suffix, and with
+    /// no gate configured the raw 0 stays numeric so the editor is honest.
+    #[test]
+    fn laps_to_go_formats_last_lap_and_finish_without_zero() {
+        use crate::template::Element;
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100 },
+            "elements": [
+                { "type": "value", "id": "v", "value": "laps_to_go",
+                  "suffix": " to go", "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let Element::Value(cfg) = &t.elements[0] else {
+            panic!("expected value element")
+        };
+
+        assert_eq!(super::format_value(21.0, cfg, true), "21 to go");
+        assert_eq!(super::format_value(2.0, cfg, true), "2 to go");
+        assert_eq!(super::format_value(1.0, cfg, true), "LAST LAP");
+        assert_eq!(super::format_value(0.0, cfg, true), "FINISH");
+        // No gate yet: the raw 0 renders as a plain number, not FINISH.
+        assert_eq!(super::format_value(0.0, cfg, false), "0 to go");
+    }
+
+    /// Lap counters resolve off the gate pre-pass, never a source attribute —
+    /// they are absent from `valid_attributes`, and the value draw gate must
+    /// still render them (regression: laps_to_go drew blank in the editor).
+    #[test]
+    fn lap_metric_value_draws_without_source_attribute() {
+        use crate::activity::Activity;
+
+        let activity = Activity {
+            laps_completed: vec![2.0; 10],
+            total_laps: 5.0,
+            ..Activity::default()
+        };
+        // valid_attributes deliberately left empty.
+
+        let raw = serde_json::json!({
+            "scene": { "width": 200, "height": 100, "font": "rajdhani-bold.ttf" },
+            "elements": [
+                { "type": "value", "id": "v", "value": "laps_to_go",
+                  "font_size": 60, "x": 10, "y": 80 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fonts_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
+        let cache = super::SceneCache::build(&activity, &t, fonts_dir, &[]).unwrap();
+        let rgba = super::render_frame(0, &cache, &activity, &t, None, None);
+        assert!(
+            rgba.chunks_exact(4).any(|px| px[3] != 0),
+            "laps_to_go value element rendered nothing"
+        );
+    }
+
+    /// A custom source field (a GPX extension / FIT developer field, keyed by
+    /// whatever name the device wrote) drives a value readout, a plot and a
+    /// meter end-to-end. Custom fields have no unit table, so the value must
+    /// render its raw reading with the element's manual suffix.
+    #[test]
+    fn custom_metric_renders_end_to_end() {
+        use crate::activity::Activity;
+        use crate::template::Element;
+        use std::collections::BTreeMap;
+
+        let n = 120;
+        let mut activity = Activity::synthetic(n);
+        // A lateral g-force channel sweeping 0…2 g, the shape the issue asks for.
+        let series: Vec<f64> = (0..n).map(|i| 2.0 * i as f64 / (n - 1) as f64).collect();
+        activity.custom = BTreeMap::from([("g_force_lat".to_string(), series)]);
+        activity
+            .valid_attributes
+            .push("custom:g_force_lat".to_string());
+
+        let raw = serde_json::json!({
+            "scene": { "width": 400, "height": 200, "font": "rajdhani-bold.ttf" },
+            "elements": [
+                { "type": "value", "id": "v", "value": "custom:g_force_lat",
+                  "font_size": 48, "x": 10, "y": 60,
+                  "decimal_rounding": 2, "suffix_mode": "custom", "suffix": " G" },
+                { "type": "plot", "id": "p", "value": "custom:g_force_lat",
+                  "x": 10, "y": 80, "width": 380, "height": 60, "color": "#ff0000" },
+                { "type": "meter", "id": "m", "value": "custom:g_force_lat",
+                  "x": 10, "y": 150, "width": 380, "height": 20,
+                  "min": 0, "max": 2, "color": "#00ff00" }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fonts_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
+        let cache = super::SceneCache::build(&activity, &t, fonts_dir, &[]).unwrap();
+
+        // Last frame: the meter is near full and the readout reads ~2 g, so
+        // every element has something to draw.
+        let rgba = super::render_frame(n - 1, &cache, &activity, &t, None, None);
+        assert!(
+            rgba.chunks_exact(4).any(|px| px[3] != 0),
+            "custom metric elements rendered nothing"
+        );
+
+        // The value passes through with no unit conversion — a custom field has
+        // no unit table, so what the file recorded is what shows.
+        let cfg = match &t.elements[0] {
+            Element::Value(v) => v,
+            other => panic!("expected a value element, got {other:?}"),
+        };
+        assert_eq!(super::format_value(2.0, cfg, false), "2.00 G");
+    }
+
+    /// End-to-end `color_by`: banded elevation fill, banded line plot, and a
+    /// banded course line (with past/future split) render through
+    /// SceneCache::build → render_frame, each producing several distinct band
+    /// colors inside its rect. Set CYCLEMETRY_TEST_DUMP=<dir> to write a PNG.
+    #[test]
+    fn color_by_renders_banded_plots_end_to_end() {
+        use super::{SceneCache, render_frame};
+        use crate::activity::Activity;
+        use crate::template::DEFAULT_GRADIENT_BANDS;
+
+        let mut activity = Activity::synthetic(600);
+        // Widen the synthetic gradient (±3%) so the sweep crosses most of the
+        // default bands (−12%…12%).
+        activity.gradient = (0..600).map(|i| 12.0 * (i as f64 / 40.0).cos()).collect();
+
+        let raw = serde_json::json!({
+            "scene": { "width": 1280, "height": 720 },
+            "elements": [
+                { "type": "rect", "id": "bg", "x": 0, "y": 0, "width": 1280, "height": 720,
+                  "color": "#18181b" },
+                { "type": "plot", "id": "profile", "value": "elevation",
+                  "x": 40, "y": 420, "width": 560, "height": 240,
+                  "line": { "color": "#ffffff", "width": 3 },
+                  "color_by": { "value": "gradient" } },
+                { "type": "plot", "id": "line-plot", "value": "elevation",
+                  "x": 680, "y": 420, "width": 560, "height": 240,
+                  "line": { "width": 6 },
+                  "color_by": { "value": "gradient", "mode": "line" } },
+                { "type": "plot", "id": "course", "value": "course",
+                  "x": 40, "y": 40, "width": 560, "height": 320,
+                  "line": { "width": 8, "past_opacity": 1.0, "future_opacity": 0.25 },
+                  "point": { "color": "#ffffff", "weight": 300 },
+                  "color_by": { "value": "gradient" } }
+            ]
+        });
+        let mut template = Template::from_value(raw).unwrap();
+        // Sample like the real pipeline does — course plots draw the
+        // source-density `route`, which is populated at sample time.
+        template.scene.fps = 1;
+        let activity = activity.sample_for_scene(&template.scene, true).unwrap();
+        let cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+        let frame = render_frame(300, &cache, &activity, &template, None, None);
+
+        // Count which band colors appear (exact matches only — interiors of
+        // opaque banded draws) within a rect of the BGRA frame.
+        let bands_in_rect = |x0: usize, y0: usize, w: usize, h: usize| -> usize {
+            DEFAULT_GRADIENT_BANDS
+                .iter()
+                .filter(|(_, hex)| {
+                    let (r, g, b, _) = crate::color::parse_hex_color(hex);
+                    (y0..y0 + h).any(|y| {
+                        (x0..x0 + w).any(|x| {
+                            let i = (y * 1280 + x) * 4;
+                            frame[i] == b && frame[i + 1] == g && frame[i + 2] == r
+                        })
+                    })
+                })
+                .count()
+        };
+        assert!(bands_in_rect(40, 420, 560, 240) >= 4, "banded fill");
+        assert!(bands_in_rect(680, 420, 560, 240) >= 4, "banded line");
+        // Course: only the traveled half is opaque (future is at 0.25 alpha).
+        assert!(bands_in_rect(40, 40, 560, 320) >= 3, "banded course line");
+
+        if let Ok(dir) = std::env::var("CYCLEMETRY_TEST_DUMP") {
+            let info = skia_safe::ImageInfo::new(
+                skia_safe::ISize::new(1280, 720),
+                skia_safe::ColorType::BGRA8888,
+                skia_safe::AlphaType::Premul,
+                None,
+            );
+            let data = skia_safe::Data::new_copy(&frame);
+            let img = skia_safe::images::raster_from_data(&info, data, 1280 * 4).unwrap();
+            let png = img
+                .encode(None, skia_safe::EncodedImageFormat::PNG, None)
+                .unwrap();
+            std::fs::write(format!("{dir}/color_by_e2e.png"), png.as_bytes()).unwrap();
+        }
+    }
+
+    /// Mirrors the native_demo preview path when the user drags the timeline
+    /// trim: scaled template parse → sample_for_scene over a changed window →
+    /// SceneCache::build → render_frame, with color_by plots present.
+    #[test]
+    fn time_range_change_rebuilds_color_by_preview() {
+        use super::{SceneCache, render_frame};
+        use crate::activity::Activity;
+
+        let source = Activity::synthetic(600);
+        let raw = serde_json::json!({
+            "scene": { "width": 3840, "height": 2160, "start": 60.0, "end": 240.0 },
+            "elements": [
+                { "type": "plot", "id": "profile", "value": "elevation",
+                  "x": 100, "y": 1200, "width": 1600, "height": 700,
+                  "line": { "color": "#ffffff", "width": 8 },
+                  "point": { "color": "#ffffff", "weight": 900 },
+                  "color_by": { "value": "gradient" } },
+                { "type": "plot", "id": "course", "value": "course",
+                  "x": 2000, "y": 200, "width": 1500, "height": 900,
+                  "line": { "width": 20, "past_opacity": 1.0, "future_opacity": 0.3 },
+                  "color_by": { "value": "gradient", "bands": [
+                      { "max": 0, "color": "#3b82f6" }, { "color": "#dc2626" } ] } }
+            ]
+        });
+
+        // The preview re-runs this whole flow for every new trim window.
+        for (start, end) in [(60.0, 240.0), (10.0, 590.0), (300.0, 302.0), (0.0, 600.0)] {
+            let mut config = raw.clone();
+            config["scene"]["start"] = serde_json::json!(start);
+            config["scene"]["end"] = serde_json::json!(end);
+            let mut template =
+                crate::template::Template::from_value_scaled(config, Some((1280, 720))).unwrap();
+            template.scene.fps = 10;
+            template.scene.target_duration = None;
+            let activity = source.sample_for_scene(&template.scene, true).unwrap();
+            let cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+            assert_eq!(cache.charts.len(), 2, "window {start}..{end}");
+            let last = activity.data_len().saturating_sub(1);
+            for idx in [0, last / 2, last] {
+                let frame = render_frame(idx, &cache, &activity, &template, None, None);
+                assert_eq!(frame.len(), 1280 * 720 * 4);
+            }
+        }
+    }
+
+    /// `scope: "activity"` on a trimmed overlay: the plot is drawn exactly as in
+    /// an untrimmed render, with the marker at the trimmed frame's spot on it.
+    #[test]
+    fn whole_activity_plots_match_untrimmed_render() {
+        use super::SceneCache;
+        use crate::activity::Activity;
+
+        let source = Activity::synthetic(600);
+        let chart_for = |scope: Option<&str>, value: &str, x_axis: Option<&str>, window| {
+            let (start, end): (f64, f64) = window;
+            let mut plot = serde_json::json!({
+                "type": "plot", "id": "p", "value": value,
+                "x": 0, "y": 0, "width": 600, "height": 300,
+                "point": { "color": "#ffffff", "weight": 100 },
+                "color_by": { "value": "gradient" }
+            });
+            plot["scope"] = serde_json::json!(scope);
+            plot["x_axis"] = serde_json::json!(x_axis);
+            let mut template = Template::from_value(serde_json::json!({
+                "scene": { "width": 600, "height": 300, "start": start, "end": end },
+                "elements": [plot]
+            }))
+            .unwrap();
+            template.scene.fps = 1;
+            let activity = source.sample_for_scene(&template.scene, false).unwrap();
+            let mut cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+            cache.charts.remove("p").unwrap()
+        };
+        let pixels = |chart: &crate::chart::ChartCache| {
+            let pixmap = chart.background.peek_pixels().unwrap();
+            pixmap.bytes().unwrap().to_vec()
+        };
+
+        for (value, x_axis) in [
+            ("course", None),
+            ("elevation", None),
+            ("elevation", Some("distance")),
+        ] {
+            let full = chart_for(None, value, x_axis, (0.0, 599.0));
+            let whole = chart_for(Some("activity"), value, x_axis, (200.0, 260.0));
+            let clip = chart_for(None, value, x_axis, (200.0, 260.0));
+            assert!(pixels(&whole) == pixels(&full), "{value} {x_axis:?}");
+            assert!(pixels(&clip) != pixels(&full), "{value} {x_axis:?}");
+
+            // Clip frame 30 is ride second 230.
+            let (x, y, _) = whole.marker_position(30).unwrap();
+            let (fx, fy, _) = full.marker_position(230).unwrap();
+            assert!(
+                (x - fx).abs() < 1e-6 && (y - fy).abs() < 1e-6,
+                "{value} {x_axis:?}: ({x}, {y}) vs ({fx}, {fy})"
+            );
+        }
+    }
 
     /// Unified model: explicit `scene.layers` ids drive draw order; elements
     /// not listed fall back to array order after the listed ones.
@@ -1762,8 +2494,8 @@ mod tests {
         let raw = serde_json::json!({
             "scene": { "width": 100, "height": 100, "layers": ["plot-0", "label-0"] },
             "elements": [
-                { "type": "label", "id": "label-0", "text": "A", "x": 0.0, "y": 0.0 },
-                { "type": "value", "id": "value-0", "value": "speed", "x": 0.0, "y": 0.0 },
+                { "type": "label", "id": "label-0", "text": "A", "x": 0, "y": 0 },
+                { "type": "value", "id": "value-0", "value": "speed", "x": 0, "y": 0 },
                 { "type": "plot", "id": "plot-0", "value": "elevation",
                   "x": 0, "y": 0, "width": 10, "height": 10 }
             ]
@@ -1771,5 +2503,356 @@ mod tests {
         let t = Template::from_value(raw).unwrap();
         // plot-0 (idx 2), label-0 (idx 0) listed first; value-0 (idx 1) trails.
         assert_eq!(t.layer_order(), vec![2, 0, 1]);
+    }
+
+    /// W/kg = power ÷ rider weight, computed from the render-time weight (never
+    /// stored in the template). With no weight it falls back to 0.0, and it
+    /// defaults to one decimal place.
+    #[test]
+    fn power_to_weight_divides_power_by_rider_weight() {
+        use crate::activity::{ATTR_POWER, ATTR_POWER_TO_WEIGHT, Activity};
+        use crate::template::Element;
+
+        let activity = Activity {
+            power: vec![300.0],
+            speed: vec![10.0],
+            valid_attributes: vec![ATTR_POWER.into(), ATTR_POWER_TO_WEIGHT.into()],
+            ..Activity::default()
+        };
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100 },
+            "elements": [
+                { "type": "value", "id": "v", "value": "power_to_weight", "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let Element::Value(cfg) = &t.elements[0] else {
+            panic!("expected a value element");
+        };
+
+        // No weight set yet → empty-state 0.0, formatted to one decimal.
+        assert_eq!(
+            super::format_value(cfg.sample(&activity, 0, None), cfg, false),
+            "0.0"
+        );
+        // 300 W / 72 kg ≈ 4.2 W/kg.
+        assert_eq!(
+            super::format_value(cfg.sample(&activity, 0, Some(72.0)), cfg, false),
+            "4.2"
+        );
+    }
+
+    /// The compact "h m" format renders "2h 34m", truncates seconds, and drops
+    /// the hours part when it is zero.
+    #[test]
+    fn time_format_h_m_is_compact() {
+        assert_eq!(
+            super::format_time(
+                2.0 * 3600.0 + 34.0 * 60.0 + 59.0,
+                Some("h m"),
+                None,
+                false,
+                false
+            ),
+            "2h 34m"
+        );
+        assert_eq!(
+            super::format_time(34.0 * 60.0, Some("h m"), None, false, false),
+            "34m"
+        );
+        assert_eq!(
+            super::format_time(0.0, Some("h m"), None, false, false),
+            "0m"
+        );
+    }
+
+    /// Summary metrics resolve to a constant value from the precomputed
+    /// summaries, honor `summary_scope`, and format through their base metric's
+    /// unit/time rules (km suffix, elevation metres, hh:mm:ss).
+    #[test]
+    fn summary_metrics_format_via_base_metric() {
+        use crate::activity::{
+            ATTR_DISTANCE, ATTR_ELEVATION, ATTR_TIME, Activity, ActivitySummary,
+        };
+        use crate::template::Element;
+
+        let full = ActivitySummary {
+            total_distance: 42_195.0, // metres
+            total_time: 3661.0,       // 1:01:01
+            elevation_gain: 512.0,
+            ..Default::default()
+        };
+        let clip = ActivitySummary {
+            total_distance: 1000.0,
+            ..Default::default()
+        };
+        let activity = Activity {
+            valid_attributes: vec![
+                ATTR_DISTANCE.into(),
+                ATTR_ELEVATION.into(),
+                ATTR_TIME.into(),
+            ],
+            activity_summary: full,
+            overlay_summary: clip,
+            ..Activity::default()
+        };
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100 },
+            "elements": [
+                { "type": "value", "id": "d", "value": "total_distance",
+                  "unit": "km", "suffix": " km", "decimal_rounding": 1, "x": 0, "y": 0 },
+                { "type": "value", "id": "e", "value": "elevation_gain",
+                  "unit": "m", "suffix": " m", "x": 0, "y": 0 },
+                { "type": "value", "id": "t", "value": "total_time",
+                  "time_format": "hh:mm:ss", "x": 0, "y": 0 },
+                { "type": "value", "id": "d2", "value": "total_distance",
+                  "summary_scope": "overlay", "unit": "m", "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fmt = |i: usize| {
+            let Element::Value(cfg) = &t.elements[i] else {
+                panic!("expected value element")
+            };
+            super::format_value(cfg.sample(&activity, 0, None), cfg, false)
+        };
+
+        assert_eq!(fmt(0), "42.2 km"); // whole activity, km, 1 decimal
+        assert_eq!(fmt(1), "512 m"); // elevation gain in metres
+        assert_eq!(fmt(2), "1:01:01"); // total time hh:mm:ss
+        assert_eq!(fmt(3), "1000"); // overlay-scoped distance, metres, no suffix
+    }
+
+    /// Running counters resolve per-frame and format through their base metric:
+    /// running_time as a clock, running_distance in km, running_elevation_gain
+    /// in metres. They also hide when the base telemetry attribute is absent.
+    #[test]
+    fn running_metrics_resolve_and_format_via_base_metric() {
+        use crate::activity::{ATTR_DISTANCE, ATTR_ELEVATION, ATTR_TIME, Activity};
+        use crate::template::Element;
+
+        let activity = Activity {
+            elapsed_seconds: vec![0.0, 61.0, 3661.0],
+            distance: vec![0.0, 1000.0, 5000.0],
+            cumulative_elevation_gain: vec![0.0, 100.0, 250.0],
+            valid_attributes: vec![
+                ATTR_DISTANCE.into(),
+                ATTR_ELEVATION.into(),
+                ATTR_TIME.into(),
+            ],
+            ..Activity::default()
+        };
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100 },
+            "elements": [
+                { "type": "value", "id": "t", "value": "running_time",
+                  "time_format": "hh:mm:ss", "x": 0, "y": 0 },
+                { "type": "value", "id": "d", "value": "running_distance",
+                  "unit": "km", "suffix_mode": "auto", "decimal_rounding": 1, "x": 0, "y": 0 },
+                { "type": "value", "id": "e", "value": "running_elevation_gain",
+                  "unit": "m", "suffix_mode": "auto", "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fmt = |i: usize, frame: usize| {
+            let Element::Value(cfg) = &t.elements[i] else {
+                panic!("expected value element")
+            };
+            super::format_value(cfg.sample(&activity, frame, None), cfg, false)
+        };
+
+        // Frame 2: 3661 s → 1:01:01, 5000 m → 5.0 km, 250 m climbed.
+        assert_eq!(fmt(0, 2), "1:01:01");
+        assert_eq!(fmt(1, 2), "5.0 km");
+        assert_eq!(fmt(2, 2), "250 m");
+        // Frame 1 reads the mid-point running totals.
+        assert_eq!(fmt(2, 1), "100 m");
+
+        // Without elevation telemetry, running_elevation_gain reads 0.
+        let no_elev = Activity {
+            valid_attributes: vec![ATTR_DISTANCE.into(), ATTR_TIME.into()],
+            ..activity.clone()
+        };
+        let Element::Value(cfg) = &t.elements[2] else {
+            panic!("expected value element")
+        };
+        assert_eq!(cfg.sample(&no_elev, 1, None), 0.0);
+    }
+
+    /// Tabular figures give every same-length number an identical width, so a
+    /// counting value (and its trailing suffix) doesn't reflow frame to frame.
+    #[test]
+    fn tabular_figures_keep_equal_length_numbers_equal_width() {
+        let fonts_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources/fonts");
+        let font = super::load_font("rajdhani-bold.ttf", 100.0, fonts_dir, false)
+            .expect("bundled font should load");
+        let cell = super::digit_cell_width(&font, None);
+        assert!(cell > 0.0);
+
+        // Same digit count → identical tabular width regardless of the digits…
+        let a = super::measure_tabular_str(&font, "100", None, cell);
+        let b = super::measure_tabular_str(&font, "111", None, cell);
+        assert!((a - b).abs() < 1e-3, "tabular widths differ: {a} vs {b}");
+
+        // …and the whole string (digits + suffix) stays put as the value changes.
+        let d1 = super::measure_tabular_str(&font, "1.2 mi", None, cell);
+        let d2 = super::measure_tabular_str(&font, "9.8 mi", None, cell);
+        assert!((d1 - d2).abs() < 1e-3, "suffix reflows: {d1} vs {d2}");
+    }
+
+    /// suffix_mode: "auto" tracks the unit (and summary base metric), "none"
+    /// drops any suffix, "custom"/absent keep the manual `suffix` verbatim.
+    #[test]
+    fn suffix_mode_resolves_auto_none_and_custom() {
+        use crate::activity::{ATTR_DISTANCE, ATTR_SPEED, Activity, ActivitySummary};
+        use crate::template::Element;
+
+        let activity = Activity {
+            speed: vec![10.0], // 10 m/s
+            valid_attributes: vec![ATTR_SPEED.into(), ATTR_DISTANCE.into()],
+            activity_summary: ActivitySummary {
+                total_distance: 5000.0,
+                ..Default::default()
+            },
+            ..Activity::default()
+        };
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100 },
+            "elements": [
+                // auto on a live metric follows the unit token
+                { "type": "value", "id": "a", "value": "speed",
+                  "unit": "mph", "suffix_mode": "auto", "x": 0, "y": 0 },
+                // auto on a summary metric borrows the base metric's label
+                { "type": "value", "id": "b", "value": "total_distance",
+                  "unit": "km", "suffix_mode": "auto", "decimal_rounding": 1, "x": 0, "y": 0 },
+                // none drops a leftover manual suffix
+                { "type": "value", "id": "c", "value": "speed",
+                  "unit": "mph", "suffix": " mph", "suffix_mode": "none", "x": 0, "y": 0 },
+                // custom keeps the manual suffix verbatim
+                { "type": "value", "id": "d", "value": "speed",
+                  "unit": "mph", "suffix": " miles/hr", "suffix_mode": "custom", "x": 0, "y": 0 },
+                // absent mode with a manual suffix stays custom (back-compat)
+                { "type": "value", "id": "e", "value": "speed",
+                  "unit": "mph", "suffix": " mph", "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fmt = |i: usize| {
+            let Element::Value(cfg) = &t.elements[i] else {
+                panic!("expected value element")
+            };
+            super::format_value(cfg.sample(&activity, 0, None), cfg, false)
+        };
+
+        assert_eq!(fmt(0), "22 mph"); // 10 m/s → 22.37 mph, auto suffix
+        assert_eq!(fmt(1), "5.0 km"); // summary distance, auto suffix
+        assert_eq!(fmt(2), "22"); // none → no suffix despite manual field
+        assert_eq!(fmt(3), "22 miles/hr"); // custom verbatim
+        assert_eq!(fmt(4), "22 mph"); // legacy: manual suffix, no mode
+    }
+
+    /// scene.units = "imperial" fills every unit-bearing element that left its
+    /// unit unset; explicit per-element units still win, and metrics without a
+    /// metric/imperial distinction are untouched.
+    #[test]
+    fn scene_units_imperial_fills_unset_convertible_metrics() {
+        use crate::activity::{ATTR_DISTANCE, ATTR_POWER, ATTR_SPEED, Activity};
+        use crate::template::Element;
+
+        let activity = Activity {
+            speed: vec![10.0], // 10 m/s
+            power: vec![200.0],
+            distance: vec![1609.34], // 1 mile
+            valid_attributes: vec![ATTR_SPEED.into(), ATTR_POWER.into(), ATTR_DISTANCE.into()],
+            ..Activity::default()
+        };
+
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100, "units": "imperial" },
+            "elements": [
+                // unset unit → inherits scene imperial
+                { "type": "value", "id": "a", "value": "speed", "suffix_mode": "auto", "x": 0, "y": 0 },
+                // explicit metric unit overrides the scene system
+                { "type": "value", "id": "b", "value": "speed", "unit": "kmh", "suffix_mode": "auto", "x": 0, "y": 0 },
+                // non-convertible metric is untouched by the scene system
+                { "type": "value", "id": "c", "value": "power", "suffix_mode": "auto", "x": 0, "y": 0 },
+                // running metric inherits the scene system via its base (distance)
+                { "type": "value", "id": "d", "value": "running_distance", "suffix_mode": "auto", "decimal_rounding": 1, "x": 0, "y": 0 }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let fmt = |i: usize| {
+            let Element::Value(cfg) = &t.elements[i] else {
+                panic!("expected value element")
+            };
+            super::format_value(cfg.sample(&activity, 0, None), cfg, false)
+        };
+
+        assert_eq!(fmt(0), "22 mph"); // inherited imperial
+        assert_eq!(fmt(1), "36 km/h"); // explicit override wins (10 m/s = 36 km/h)
+        assert_eq!(fmt(2), "200 W"); // power unaffected
+        assert_eq!(fmt(3), "1.0 mi"); // running metric follows scene imperial (was "km")
+    }
+
+    /// Meters and gauges auto-scale off `activity_metric_range`, which for W/kg
+    /// must divide the power range by the rider weight (and yield a degenerate
+    /// 0..0 range when no weight is set).
+    #[test]
+    fn power_to_weight_range_scales_by_rider_weight() {
+        use crate::activity::{ATTR_POWER, ATTR_POWER_TO_WEIGHT, Activity};
+
+        let activity = Activity {
+            power: vec![100.0, 400.0],
+            speed: vec![10.0, 10.0],
+            valid_attributes: vec![ATTR_POWER.into(), ATTR_POWER_TO_WEIGHT.into()],
+            ..Activity::default()
+        };
+
+        // No weight → flat 0..0 range.
+        let none = super::activity_metric_range(&activity, ATTR_POWER_TO_WEIGHT, None, None);
+        assert_eq!(none, Some((0.0, 0.0)));
+
+        // 100 W / 50 kg = 2.0, 400 W / 50 kg = 8.0.
+        let (min, max) =
+            super::activity_metric_range(&activity, ATTR_POWER_TO_WEIGHT, None, Some(50.0))
+                .unwrap();
+        assert!((min - 2.0).abs() < 1e-9);
+        assert!((max - 8.0).abs() < 1e-9);
+    }
+
+    /// Anchored elements get their x/y rewritten from the target's box; the
+    /// anchor offset rides on top. Text elements pin their (x, y) origin to
+    /// the resolved point; box elements offset by self_point (default center).
+    #[test]
+    fn anchors_resolve_to_target_box_points() {
+        let raw = serde_json::json!({
+            "scene": { "width": 1000, "height": 1000 },
+            "elements": [
+                { "type": "gauge", "id": "gauge-0", "value": "speed",
+                  "x": 100, "y": 200, "width": 300, "height": 300, "min": 0, "max": 50 },
+                { "type": "value", "id": "value-0", "value": "speed", "x": 0, "y": 0,
+                  "anchor": { "target": "gauge-0", "offset_y": -10.0 } },
+                { "type": "image", "id": "image-0", "file": "bolt.svg",
+                  "x": 0, "y": 0, "width": 50, "height": 50,
+                  "anchor": { "target": "gauge-0", "point": "bottom" } }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let (vx, vy) = match &t.elements[1] {
+            crate::template::Element::Value(c) => (c.x, c.y),
+            _ => unreachable!(),
+        };
+        // Gauge center (250, 350) + offset (0, -10).
+        assert_eq!((vx, vy), (250, 340));
+        let (ix, iy) = match &t.elements[2] {
+            crate::template::Element::Image(c) => (c.x, c.y),
+            _ => unreachable!(),
+        };
+        // Gauge bottom-center (250, 500); image centers its own 50×50 box there.
+        assert_eq!((ix, iy), (225, 475));
     }
 }

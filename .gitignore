@@ -1,5 +1,6 @@
 .DS_Store
 .gstack/
+.claude/worktrees/
 .vscode
 .tool-versions
 # Build artifacts
@@ -13,6 +14,13 @@ app/dist/
 resources/ffmpeg
 resources/ffmpeg.exe
 
+# Local env/secrets
+src-tauri/.env
+
+# npm lockfiles (pnpm is the package manager; demo/ tooling installs ad hoc)
+app/package-lock.json
+demo/package-lock.json
+
 # App specifics
 next/
 *.mov
@@ -21,3 +29,7 @@ next/
 .pytest_cache/
 app/public/preview*.png
 tauri_build.log
+
+# Web companion build artifacts (synced by scripts/sync-wasm-web.mjs)
+website/public/wasm/
+website/public/create/

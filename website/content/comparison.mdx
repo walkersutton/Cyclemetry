@@ -1,95 +1,100 @@
 ---
 title: Comparison
-description: How Cyclemetry compares to Garmin VIRB Edit, GoPro Telemetry Extractor, RaceRender, GPXrender, Telemetry Overlay, and more.
+description: How Cyclemetry compares to Telemetry Overlay, Telemetry Studio, OVRLEY, Garmin VIRB Edit, GPXrender, RaceRender, gpx2video, and phone overlay apps.
 ---
 
 import { Callout } from 'nextra/components'
 
 # Cyclemetry vs. Alternatives
 
-See how Cyclemetry stacks up against other telemetry overlay tools.
+How Cyclemetry stacks up against other telemetry overlay tools. Prices and features were last checked in **December 2026**.
 
-## Feature Comparison
+## Desktop Tools
 
-| Feature | Cyclemetry | Garmin VIRB Edit | GoPro Telemetry Extractor | DashWare | Telemetry Overlay | RaceRender | GPXrender | gpx2video |
-|---------|-----------|-----------------|--------------------------|----------|------------------|-----------|-----------|----------|
-| **Price** | Free | Free* | $150–$300 | Free | ~$30 | ~$59/€59 | ~$39/€39 | Free |
-| **Platform** | macOS / Windows / Linux | Windows / macOS | Windows / macOS | Windows (discontinued) | Windows | Windows | macOS / Linux | Linux |
-| **Supported File Types** | | | | | | | | |
-| GPX | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| FIT | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| TCX | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Route Map** | ✅ Live synced | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| **Elevation Profile** | ✅ Scrolling | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
-| **Gauges** | ✅ Custom | ✅ | ✅ | ✅ | ✅ | Limited | ✅ | ✅ |
-| **Charts** | ✅ Custom | ✅ | ✅ | ✅ | ✅ | Limited | ✅ | ✅ |
-| **Custom Overlays** | ✅ Freeform | ❌ Fixed | ❌ Fixed | ❌ | ✅ Full | ❌ | ❌ | ❌ |
-| **Data Sources** | GPX, FIT, TCX | Garmin devices | GoPro GPMF | USB device | Phone, camera, drone, GPS logger | Camera USB | GPX file | Action cam |
-| **Output Format** | Overlay video | Overlay video | Overlay video | Overlay video | Overlay video | Overlay video | Overlay video | Overlay video |
-| **Sports** | Cycling focused | Cycling | Cycling | Automotive | Cycling | Track / Racing | Cycling | Cycling |
-| **Maintained** | ✅ Active | ❌ Discontinued | ❌ Discontinued | ❌ Discontinued | ✅ Active | ❌ Stalled | ✅ Active | ✅ Active |
+| | Cyclemetry | Telemetry Overlay | Telemetry Studio | OVRLEY | Garmin VIRB Edit | GPXrender | RaceRender | gpx2video |
+|---|---|---|---|---|---|---|---|---|
+| **Price** | Free | $199 one-time | $79 one-time | Free | Free | ~€39 | ~$59 | Free |
+| **Open source** | ✅ MIT | ❌ | ❌ | ✅ GPL-3.0 | ❌ | ❌ | ❌ | ✅ GPL-3.0 |
+| **macOS** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **Windows** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| **Linux** | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| **GPX** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **FIT** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **TCX** | ✅ | — | ✅ | ❌ | ✅ | ❌ | ❌ | ✅ |
+| **Camera GPS (GoPro, DJI)** | ❌ | ✅ | DJI (beta) | ✅ | VIRB cameras | ❌ | ✅ | GoPro |
+| **Strava import** | ❌ | — | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Freeform layout editor** | ✅ | ✅ | Themes and presets | ✅ | Templates | ❌ | Limited | Layout file |
+| **Transparent overlay export** | ✅ | ✅ | ✅ (paid) | ✅ | — | ✅ | — | — |
+| **Vertical / square output** | ✅ | — | ✅ | — | — | — | — | — |
+| **Actively maintained** | ✅ | ✅ | ✅ (new in 2026) | ✅ (new in 2026) | ❌ Discontinued | ✅ | ❌ Stalled | ✅ (pre-release) |
 
----
-
-> *VIRB Edit is free but requires a Garmin VIRB camera or Garmin account.
+<Callout type="info">
+  A dash (—) means the tool's own site doesn't say either way. If you know the answer, please [edit this page](https://github.com/walkersutton/cyclemetry/blob/main/website/content/comparison.mdx).
+</Callout>
 
 ## What Each Tool Is For
 
 ### Cyclemetry
 
-Open-source desktop app built specifically for cyclists. Creates professional telemetry overlays synced to your ride footage. Uses standard GPX files from any cycling computer or app.
+Free, open-source desktop app built for cyclists. Reads GPX, FIT, and TCX files from any bike computer or app, syncs them to your footage from the video's own timestamp, and lets you lay out every gauge, chart, and map freely. Cycling-specific extras include W/kg, climb profiles colored by gradient, distance-based charts, and any custom fields your device records. Exports a finished video, a ProRes master, or a transparent overlay for your editor.
 
 [→ Learn more](/)
 
-### Garmin VIRB Edit
-
-Garmin's own editing software. Tightly integrated with the Garmin ecosystem — cameras, watches, and GPS devices. Good if you're already deep in Garmin, but limited if you use another brand.
-
-[→ Garmin VIRB Edit](https://www.garmin.com/en-US/p/573412)
-
-### GoPro Telemetry Extractor
-
-Extracts telemetry from GoPro's GPMF format and overlays it onto your footage. Powerful for GoPro users, but locked to GoPro's proprietary format. No GPX support.
-
-[→ GoPro Telemetry Extractor](https://goprotelemetryextractor.com/)
-
-### DashWare
-
-Automotive-focused telemetry logging software. Built for motorsport and car data (boost, RPM, oil temp, etc.). **Discontinued** — the company no longer develops or supports it. May not work on modern systems due to age and incompatibility. Not designed for cycling, with no map rendering or elevation profiles.
-
-[→ DashWare](http://www.dashware.net/)
-
 ### Telemetry Overlay
 
-Professional overlay software with wide compatibility for action cameras, Garmin devices, and even phone-based GPS. Offers full access to all telemetry data (gyro, GPS, compass, IMU), complete customization of gauges/layouts, and dynamic map overlays. Supports multiple data sources — camera, phone, drone, GPS logger. Designed and maintained by a single developer; widely regarded as strong value for the depth of options and customization.
+The most complete paid option. Reads telemetry straight from GoPro, DJI, and Insta360 cameras as well as Garmin devices, phones, and GPX files, with deep gauge customization. A strong pick if your camera's own GPS is your only data source. One-time license that includes a year of updates.
 
-### RaceRender
+[→ Telemetry Overlay](https://goprotelemetryextractor.com/)
 
-Good software built mainly for track days and car racing. Not much available for other sports, and quite limited in customization. **No longer actively maintained** — the owner is looking for a programmer to release a long-awaited update. Does not support newer cameras (e.g., GoPro Hero13). Some users extract data with third-party tools and feed it into RaceRender manually.
+### Telemetry Studio
 
-[→ RaceRender](https://www.racerender.com/)
+A newer paid app for macOS and Windows aimed at athletes who film their own sport. Leans on ready-made themes rather than a blank canvas, pairs activities from Strava, shows Strava segment ghosts, and exports vertical and square video for social. Has a 14-day free trial; exports are watermarked until you buy.
+
+### OVRLEY
+
+A newer free, open-source desktop app (GPL-3.0) for Windows, macOS, and Linux. Reads FIT, GPX, and camera data from GoPro, DJI, and Insta360, with a drag-and-drop widget editor and transparent export. Works offline with no account.
+
+### Garmin VIRB Edit
+
+Garmin's own editor for VIRB cameras and Garmin data. Many riders still use it, but Garmin no longer develops it, and it can't open HEVC footage from newer GoPros without re-encoding first.
 
 ### GPXrender
 
-Creates a nice overlay video that can be imported into DaVinci Resolve for further editing. One of the few tools that produces a standalone overlay track rather than burning into footage. Around €39.
+Paid tool that renders a standalone overlay video from a GPX file for use in DaVinci Resolve or another editor. GPX only.
 
 [→ GPXrender](https://gpxrender.com/)
 
+### RaceRender
+
+Built mainly for track days and motorsport, with support for many data loggers and phone apps. Limited cycling customization, and its site hasn't changed in years.
+
+[→ RaceRender](https://www.racerender.com/)
+
 ### gpx2video
 
-Open source tool that converts GPX data into video overlays. Supports most action cameras. Good for users who want a free, transparent, community-driven option. Currently Linux-focused.
+Open-source Linux tool with a GTK editor and a command-line renderer. Reads GPX, TCX, and GoPro data. Still marked as pre-release by its author.
 
 [→ gpx2video](https://github.com/progweb/gpx2video)
 
-### GoPro Quik App
+## Phone Apps
 
-GoPro's official app offers basic GPS telemetry stickers (only 4 basic options, not counting the GoPro logo or path sticker). GoPro has repeatedly stated that GPS is not a priority for them, so updating GPS stickers is not a priority either. At ~$30 with a GoPro subscription (which also includes unlimited cloud storage and accessory discounts), it's the cheapest option for GoPro users — but very limited in what you can customize.
+If you only want a short vertical clip for Instagram or TikTok and don't need a custom layout, a phone app may be quicker:
 
-## Why GPX Matters
+- **Overlay.fit** (iPhone) imports from Strava or Apple Health and renders a 1080p portrait clip. Free with a watermark, or a paid subscription to remove it.
+- **Relive, Slid, and STREIV** turn Strava rides into short shareable videos, with less control over the overlay.
+- **Insta360's app** pulls rides straight from Garmin Connect, but only works with Insta360 footage.
+- **GoPro Quik** offers a few basic GPS stickers for GoPro footage.
 
-GPX is the universal standard for cycling data. Every cycling computer and app — Garmin, Wahoo, Strava, RideWithGPS, Komoot — exports GPX.
+Cyclemetry is the better fit when you want full control of the layout, longer videos, or cycling metrics like power and W/kg.
 
-Tools that lock you into a proprietary format (GoPro's GPMF, Garmin's ecosystem, DashWare's format) limit what devices and apps you can use. With Cyclemetry, you're free to switch devices, apps, or platforms without losing your workflow.
+## Older Tools
+
+- **GoPro Telemetry Extractor** (now sold as Telemetry Extractor, $349 one-time) exports camera telemetry to spreadsheets, maps, and After Effects. It's a data tool, not an overlay editor.
+- **DashWare** was built for motorsport data and is discontinued.
+
+## Why FIT Matters
+
+FIT is the native format of Garmin, Wahoo, and most bike computers. It keeps power, heart rate, cadence, temperature, and any extra fields your device records. Cyclemetry reads FIT, GPX, and TCX, so you can use whatever your device or app gives you.
 
 ---
 

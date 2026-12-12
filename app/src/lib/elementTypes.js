@@ -67,7 +67,27 @@
  * @property {string} id
  * @property {string} name
  * @property {string[]} element_ids
+ * @property {boolean} [composite] Edit as one widget (see lib/composites.js)
  */
+
+/**
+ * Start/finish line for lap counting (crits), set from the dual race-playhead
+ * bar. `start` = ride seconds of the race start (the rider is on the line at
+ * that moment — that GPS position becomes the gate); `end` = ride seconds of
+ * the race finish, bounding lap counting so cooldown crossings don't count.
+ * One gate per scene.
+ * @typedef {Object} LapGateConfig
+ * @property {number} start
+ * @property {number} [end] Absent = end of activity
+ * @property {number} [radius] Detection radius in metres (default 25)
+ * @property {number} [total_laps] Manual race total; absent = auto-detect
+ */
+
+/** Lap counter metrics driven by the scene-level start/finish gate. */
+export const LAP_METRICS = ['lap', 'laps_to_go', 'lap_fraction']
+
+/** Whether a value-element metric token is a lap counter. */
+export const isLapMetric = (m) => LAP_METRICS.includes(m)
 
 /**
  * @typedef {Object} SceneConfig
@@ -84,6 +104,8 @@
  * @property {number} [opacity]
  * @property {string[]} [layers]
  * @property {GroupConfig[]} [groups]
+ * @property {'metric'|'imperial'} [units]
+ * @property {LapGateConfig} [lap_gate]
  */
 
 /**
@@ -125,12 +147,33 @@
  * @property {number} [opacity]
  * @property {string} [unit]
  * @property {string} [suffix]
+ * @property {'none'|'auto'|'custom'} [suffix_mode]
  * @property {number} [decimal_rounding]
  * @property {number} [hours_offset]
+ * @property {string} [time_timezone]
  * @property {string} [time_format]
+ * @property {boolean} [time_12h]
+ * @property {boolean} [time_ampm]
  * @property {'overlay_start'|'activity_start'|'overlay_end'|'activity_end'|'until_custom'|'since_custom'} [distance_reference]
  * @property {number} [distance_target]
+ * @property {'overlay_start'|'activity_start'|'overlay_end'|'activity_end'|'until_custom'|'since_custom'|'time_of_day'} [time_reference]
+ * @property {number} [time_target]
+ * @property {'activity'|'overlay'} [summary_scope] For summary metrics (total_distance, elevation_gain, avg_speed, …): aggregate over the whole activity (default) or the overlay window.
  * @property {'left'|'center'|'right'} [text_align]
+ */
+
+/**
+ * @typedef {Object} ColorBand
+ * @property {number} [max] Upper bound (exclusive) in display units; absent = catch-all top band.
+ * @property {string} color
+ */
+
+/**
+ * @typedef {Object} ColorByConfig Band-colors plot segments by a second metric (TdF-style climb profiles).
+ * @property {string} [value] Metric driving the color (default 'gradient').
+ * @property {string} [unit] Unit token for band thresholds (e.g. 'mph'); absent = metric display unit.
+ * @property {'fill'|'line'|'both'} [mode] What gets colored (default 'fill'; course plots always color the line).
+ * @property {ColorBand[]} [bands] Ordered bands; absent falls back to built-in gradient bands.
  */
 
 /**
@@ -147,12 +190,58 @@
  * @property {number} [opacity]
  * @property {LineConfig} [line]
  * @property {FillConfig} [fill]
+ * @property {ColorByConfig} [color_by]
  * @property {number} [margin]
  * @property {PointConfig} [point]
  * @property {CourseMarkerConfig[]} [markers]
  * @property {PointLabelConfig} [point_label]
  * @property {number} [rotation]
+ * @property {'distance'} [x_axis] Horizontal axis basis for non-course plots; absent = evenly spaced by time.
+ * @property {'activity'|'overlay'} [scope] Draw the whole activity or only the trimmed overlay window; absent = follow the timeline's "Plots show" choice.
  */
+
+// Mirrors DEFAULT_GRADIENT_BANDS in src-tauri/src/render/template.rs: descent,
+// then TdF-style climb categories. Thresholds in percent grade.
+export const GRADIENT_COLOR_BANDS = [
+  { max: 0, color: '#3b82f6' },
+  { max: 4, color: '#22c55e' },
+  { max: 7, color: '#eab308' },
+  { max: 10, color: '#f97316' },
+  { max: 14, color: '#dc2626' },
+  { color: '#7f1d1d' },
+]
+
+// Cold→hot ramp used to seed bands for non-gradient color-by metrics.
+const COLOR_BY_RAMP = ['#3b82f6', '#22c55e', '#eab308', '#f97316', '#dc2626']
+
+// Starter thresholds per metric, in the unit band values are authored in
+// (speed km/h, power W, heartrate bpm, cadence rpm, temperature °C, elevation m).
+const COLOR_BY_THRESHOLDS = {
+  speed: [10, 20, 30, 40],
+  power: [150, 220, 290, 360],
+  heartrate: [120, 140, 160, 180],
+  cadence: [60, 75, 90, 105],
+  temperature: [5, 15, 25, 32],
+  elevation: [250, 750, 1500, 2500],
+}
+
+/**
+ * Fresh default bands for a color-by metric — a starting point the user
+ * customizes. Returns new objects each call so edits never share state.
+ * @param {string} metric
+ * @returns {ColorBand[]}
+ */
+export function defaultColorBands(metric) {
+  if (metric === 'gradient' || !(metric in COLOR_BY_THRESHOLDS)) {
+    return GRADIENT_COLOR_BANDS.map((b) => ({ ...b }))
+  }
+  const bands = COLOR_BY_THRESHOLDS[metric].map((max, i) => ({
+    max,
+    color: COLOR_BY_RAMP[i],
+  }))
+  bands.push({ color: COLOR_BY_RAMP[COLOR_BY_RAMP.length - 1] })
+  return bands
+}
 
 /**
  * @typedef {Object} MeterElement
@@ -419,7 +508,13 @@ export const ADD_PRESETS = [
 export function elementMeta(el) {
   if (!el) return { icon: 'bar', name: '', kind: 'plot', unit: null }
   if (el.type === 'label')
-    return { icon: 'type', name: el.text || 'Label', kind: 'label', unit: null }
+    return {
+      icon: 'type',
+      // Unit labels have no static text; name them after the metric they track.
+      name: el.unit_of ? `${el.unit_of} unit` : el.text || 'Label',
+      kind: 'label',
+      unit: null,
+    }
   if (el.type === 'value')
     return {
       icon: 'hash',

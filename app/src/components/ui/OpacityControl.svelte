@@ -16,7 +16,7 @@
   // Writable $derived: tracks the `value` prop but can be reassigned locally
   // for in-flight slider/number-input edits before `oninput` is committed.
   let currentValue = $derived(value ?? 1)
-  let inputDraft = $state(String(value ?? 1))
+  let inputDraft = $state('')
   let editingInput = $state(false)
 
   // Filled-track percentage. Drives a CSS variable on the input so the
@@ -37,9 +37,7 @@
   }
 
   function onTextInput(raw) {
-    const sanitized = raw
-      .replace(/[^\d.]/g, '')
-      .replace(/(\..*)\./g, '$1')
+    const sanitized = raw.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
     inputDraft = sanitized
     if (sanitized === '' || sanitized === '.') return
     const parsed = parseFloat(sanitized)
@@ -58,7 +56,8 @@
       e.key.startsWith('Arrow') ||
       e.key === 'Home' ||
       e.key === 'End'
-    ) return
+    )
+      return
     if (/^\d$/.test(e.key) || e.key === '.') return
     e.preventDefault()
   }
@@ -73,6 +72,7 @@
 
   function beginTextEdit() {
     editingInput = true
+    inputDraft = String(currentValue)
     app?.beginEditBatch?.()
   }
 
@@ -99,11 +99,12 @@
     onpointerup={endRangeEdit}
     onpointercancel={endRangeEdit}
     onkeydown={(e) => {
-      if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') beginRangeEdit()
+      if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')
+        beginRangeEdit()
     }}
     onkeyup={endRangeEdit}
     oninput={(e) => emit(e.target.value)}
-    class="opacity-slider h-7 min-w-0 flex-1"
+    class="cm-slider cm-slider--filled h-7 min-w-0 flex-1"
   />
   <Input
     type="text"
@@ -116,32 +117,3 @@
     class="w-16 px-2 text-right tabular-nums"
   />
 </div>
-
-<style>
-  .opacity-slider {
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-  .opacity-slider:focus {
-    outline: none;
-  }
-  .opacity-slider::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 9999px;
-    background: linear-gradient(
-      to right,
-      var(--primary) calc(var(--pct, 0%)),
-      #3f3f46 calc(var(--pct, 0%))
-    );
-  }
-  .opacity-slider::-webkit-slider-thumb {
-    appearance: none;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--primary);
-    margin-top: -4px;
-    cursor: pointer;
-  }
-</style>

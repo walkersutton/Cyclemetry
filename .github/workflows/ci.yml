@@ -18,6 +18,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -45,9 +48,12 @@ jobs:
           node-version: '20'
 
       - name: Install pnpm
+        # Must match the project's packageManager (pnpm 10). pnpm 9 chokes on
+        # website/pnpm-workspace.yaml, which holds pnpm-10 settings
+        # (patchedDependencies) and no `packages:` field.
         uses: pnpm/action-setup@v2
         with:
-          version: 9
+          version: 10.25.0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -65,11 +71,12 @@ jobs:
 
       - name: Stub bundled binaries
         # ffmpeg binaries are gitignored and only fetched in the release build.
-        # cargo check just validates that the configured resource paths exist,
-        # so empty placeholders are enough to exercise the bundle globs here.
+        # app/dist is not built in CI — cargo check only validates that the
+        # configured paths exist, so empty placeholders are enough here.
         run: |
           : > resources/ffmpeg
           : > resources/ffmpeg.exe
+          mkdir -p app/dist
 
       - name: Release preflight
         run: node scripts/release-check.mjs

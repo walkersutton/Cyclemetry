@@ -1,15 +1,30 @@
 <script>
   import { getContext } from 'svelte'
   import ElementProperties from '../panels/ElementProperties.svelte'
+  import AiChatPanel from '../panels/AiChatPanel.svelte'
+
+  let { aiChatOpen = false, aiAssistantEnabled = true } = $props()
 
   const app = getContext('app')
 </script>
 
-<aside class="w-[272px] shrink-0 border-l border-zinc-800 bg-zinc-900/30 overflow-hidden flex flex-col">
-  {#if app.selectedElementId || app.selectedGroupId}
-    <div class="px-4 py-3 border-b border-zinc-800">
-      <p class="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Properties</p>
+<aside
+  class="shrink-0 bg-[var(--panel)] rounded-[10px] overflow-hidden flex flex-col transition-[width] duration-150
+         {aiChatOpen ? 'w-[320px]' : 'w-[292px]'}"
+>
+  {#if aiAssistantEnabled}
+    <!-- AI chat panel — always mounted so message history persists across element-click switches -->
+    <div class="flex flex-col flex-1 min-h-0" class:hidden={!aiChatOpen}>
+      <AiChatPanel />
     </div>
-    <ElementProperties />
+  {/if}
+
+  <!-- Properties panel — shown when AI chat is closed and something is selected.
+       The panel leads with ElementProperties' own element-type header, so no
+       separate "Properties" chrome row is needed. -->
+  {#if !aiChatOpen}
+    {#if app.selectedElementId || app.selectedGroupId}
+      <ElementProperties />
+    {/if}
   {/if}
 </aside>

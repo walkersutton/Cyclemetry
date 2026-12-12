@@ -21,38 +21,45 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Shadcn semantic tokens — mapped to design system */
-  --background: #09090b; /* Zinc 950 — slightly warm, better for long sessions */
+  /* Shadcn semantic tokens — mapped to design system.
+     "Faithful Spotify" shell: solid black canvas, dark panels floating on
+     8px gaps instead of hard borders. Panel stack: panel → panel2 → panel3. */
+  --background: #000000; /* solid black canvas — panels float on it */
   --foreground: #fafafa;
-  --card: #18181b; /* Zinc 900 — panels, cards */
+  --card: #121212; /* panel — one per zone (header, sidebars, canvas) */
   --card-foreground: #fafafa;
-  --popover: #18181b;
+  --popover: #181818;
   --popover-foreground: #fafafa;
   --primary: #dc143c; /* Crimson — sole accent, used sparingly */
   --primary-rgb: 220 20 60; /* same as --primary; for rgb(var(--primary-rgb) / α) */
   --primary-foreground: #fafafa;
-  --secondary: #27272a; /* Zinc 800 — secondary surfaces */
+  --secondary: #242424; /* panel3 — nested/raised surfaces */
   --secondary-foreground: #fafafa;
-  --muted: #18181b;
-  --muted-foreground: #a1a1aa; /* Zinc 400 */
-  --accent: #1f1f23; /* Zinc 850 — hover backgrounds */
+  --muted: #1c1c1c;
+  --muted-foreground: #a7a7a7;
+  --accent: #1c1c1c; /* panel2 — controls + hover backgrounds */
   --accent-foreground: #fafafa;
   --destructive: #ef4444; /* Distinct from crimson — actual errors only */
   --destructive-foreground: #fafafa;
-  --border: #27272a;
-  --input: #27272a;
+  --border: rgba(255, 255, 255, 0.06); /* hairline — internal dividers only */
+  --input: #1c1c1c;
   --ring: var(--primary);
 
   /* Radius — 6px base (r-sm). Tight = precision tool, not consumer app. */
   --radius: 0.375rem;
 
   /* Extended design tokens (use via CSS var, not Tailwind utilities) */
-  --surface-2: #1f1f23; /* nested hover surfaces */
-  --border-2: #3f3f46; /* Zinc 700 — interactive borders */
-  --dim: #52525b; /* Zinc 600 — icon defaults, tertiary text */
+  --panel: #121212; /* zone panels floating on the black canvas */
+  --panel2: #1c1c1c; /* filled controls (inputs, chips) */
+  --panel3: #242424; /* nested surfaces, control hover */
+  --hair: rgba(255, 255, 255, 0.06); /* hairline internal dividers */
+  --surface-2: #242424; /* nested hover surfaces */
+  --border-2: #2e2e2e; /* interactive borders (rare — controls are filled) */
+  --dim: #6f6f6f; /* icon defaults, tertiary text */
+  --accent-hover: #f04060; /* crimson hover (buttons, links) */
   --accent-dim: #7f0a22; /* crimson pressed/active bg */
   --ds-success: #22c55e;
-  --ds-warning: #f59e0b;
+  --ds-warning: #f5b544;
 }
 
 body {
@@ -111,17 +118,19 @@ body {
 }
 
 /* ── Header button tokens ───────────────────────────────────────────────── */
-/* Base style shared by all interactive buttons in the top bar.              */
+/* Base style shared by all interactive buttons in the top bar: borderless   */
+/* filled chips on the header panel (Spotify-style). The transparent border  */
+/* stays so utility overrides (dashed optional, amber save) can color it.    */
 /* Extend with layout utilities: px-2.5 gap-1.5 (text) or hdr-btn-icon (icon). */
 .hdr-btn {
   display: inline-flex;
   align-items: center;
-  height: 1.75rem; /* h-7 */
-  border-radius: 6px;
-  border: 1px solid #3f3f46; /* zinc-700 */
-  background: transparent;
-  color: #a1a1aa; /* zinc-400 */
-  font-size: 0.75rem; /* text-xs */
+  height: 2rem; /* h-8 */
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--panel2);
+  color: #a7a7a7;
+  font-size: 0.8125rem; /* text-[13px] */
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -131,9 +140,8 @@ body {
     background-color 150ms;
 }
 .hdr-btn:hover {
-  border-color: #71717a; /* zinc-500 */
-  background-color: rgb(39 39 42 / 0.6); /* zinc-800/60 */
-  color: #e4e4e7; /* zinc-200 */
+  background-color: var(--panel3);
+  color: #fafafa;
 }
 .hdr-btn:active {
   transform: scale(0.98);
@@ -141,8 +149,17 @@ body {
 
 /* Square icon-only variant */
 .hdr-btn-icon {
-  width: 1.75rem; /* w-7 */
+  width: 2rem; /* w-8 */
   justify-content: center;
+}
+
+/* Quiet variant — transparent until hovered (eye toggle, dismiss X) */
+.hdr-btn-ghost {
+  background: transparent;
+}
+.hdr-btn-ghost:hover {
+  background-color: var(--panel2);
+  color: #fafafa;
 }
 
 .resolution-popover {
@@ -253,4 +270,55 @@ body {
     0 10px,
     10px -10px,
     -10px 0px;
+}
+
+/* ── Range sliders ────────────────────────────────────────────────────────
+   One standardized slider shared across the app (opacity, scrub, distance,
+   time, course-marker). Every instance has identical geometry — a tall
+   rounded-rectangle grip handle (matching the overlay time-range handles in
+   the left sidebar) on a 4px rounded track — and differs only by its
+   semantic color, supplied via CSS variables:
+     --cm-fill   filled-track + default grip color (default: crimson accent)
+     --cm-thumb  grip color override (for bare sliders whose track is hidden)
+     --cm-track  unfilled-track color
+     --pct       filled-track extent (filled variant only)
+   Add `.cm-slider--filled` to render the progress gradient; bare sliders
+   leave the track transparent and layer their own background bar behind. */
+.cm-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  --cm-track: var(--panel3);
+}
+.cm-slider:focus {
+  outline: none;
+}
+.cm-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: transparent;
+}
+.cm-slider--filled::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--cm-fill, var(--primary)) calc(var(--pct, 0%)),
+    var(--cm-track) calc(var(--pct, 0%))
+  );
+}
+.cm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 18px;
+  margin-top: -8px;
+  border-radius: 6px;
+  background: var(--cm-thumb, var(--cm-fill, var(--primary)));
+  border: 1px solid #050505;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: transform 80ms ease-out;
+}
+.cm-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
 }

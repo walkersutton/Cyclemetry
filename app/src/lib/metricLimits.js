@@ -53,6 +53,12 @@ const RANGE_LIMITS = {
       '': { min: -45, max: 45, label: '-45-45%' },
     },
   },
+  lean: {
+    defaultUnit: '',
+    units: {
+      '': { min: -90, max: 90, label: '-90-90 degrees' },
+    },
+  },
   front_gear: {
     defaultUnit: '',
     units: {
@@ -75,6 +81,12 @@ const RANGE_LIMITS = {
     defaultUnit: '',
     units: {
       '': { min: 0, max: 172800, label: '0-172,800 s' },
+    },
+  },
+  calories: {
+    defaultUnit: '',
+    units: {
+      '': { min: 0, max: 20000, label: '0-20,000 kcal' },
     },
   },
 }

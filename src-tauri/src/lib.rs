@@ -1,3 +1,5 @@
+mod activity;
+mod intervals;
 mod recent;
 mod render;
 
@@ -408,7 +410,11 @@ fn assets_search_dirs_vec() -> Vec<String> {
     dirs
 }
 
-fn resolve_output_path(template_json: &serde_json::Value, output_dir: Option<&str>) -> String {
+fn resolve_output_path(
+    template_json: &serde_json::Value,
+    output_dir: Option<&str>,
+    extension: &str,
+) -> String {
     let stem = template_json
         .pointer("/scene/overlay_filename")
         .and_then(|v| v.as_str())
@@ -420,7 +426,7 @@ fn resolve_output_path(template_json: &serde_json::Value, output_dir: Option<&st
         .unwrap_or_default()
         .as_secs();
     let (y, mo, d, h, mi) = unix_to_ymdhm(now);
-    let filename = format!("{stem}_{y}{mo:02}{d:02}_{h:02}{mi:02}.mov");
+    let filename = format!("{stem}_{y}{mo:02}{d:02}_{h:02}{mi:02}.{extension}");
 
     let dir = match output_dir {
         Some(d) if !d.is_empty() => {
@@ -713,6 +719,58 @@ struct SavedActivity {
     /// mtime when the source lacks usable timestamps so the entry still sorts
     /// reasonably and shows *some* date.
     start_ms: i64,
+    /// Total recorded duration in seconds; None when the file has no time axis.
+    duration_s: Option<f64>,
+    /// Downsampled route preview: up to ~64 points normalized into a unit
+    /// square (y grows downward, aspect preserved and centered) so the
+    /// frontend can draw it as an SVG polyline without knowing about
+    /// coordinates or projections. Empty when the file has no GPS track.
+    track: Vec<[f32; 2]>,
+}
+
+/// Equirectangular-project a course into a unit square for the picker's
+/// route thumbnail: longitude is scaled by cos(mid-latitude) so the shape
+/// isn't stretched, the longer axis spans 0..1, and the shorter axis is
+/// centered.
+fn preview_track(course: &[(f64, f64)]) -> Vec<[f32; 2]> {
+    const MAX_POINTS: usize = 64;
+    let pts: Vec<(f64, f64)> = course
+        .iter()
+        .filter(|(lat, lon)| lat.is_finite() && lon.is_finite() && (*lat != 0.0 || *lon != 0.0))
+        .copied()
+        .collect();
+    if pts.len() < 2 {
+        return Vec::new();
+    }
+    let (min_lat, max_lat) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (lat, _)| {
+        (lo.min(*lat), hi.max(*lat))
+    });
+    let (min_lon, max_lon) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, lon)| {
+        (lo.min(*lon), hi.max(*lon))
+    });
+    let cos_mid = ((min_lat + max_lat) / 2.0).to_radians().cos().max(0.01);
+    let width = (max_lon - min_lon) * cos_mid;
+    let height = max_lat - min_lat;
+    let span = width.max(height).max(1e-9);
+    let x_off = (1.0 - width / span) / 2.0;
+    let y_off = (1.0 - height / span) / 2.0;
+    let step = (pts.len() as f64 / MAX_POINTS as f64).max(1.0);
+    let mut out: Vec<[f32; 2]> = Vec::with_capacity(MAX_POINTS + 1);
+    let mut i = 0.0;
+    while (i as usize) < pts.len() {
+        let (lat, lon) = pts[i as usize];
+        out.push([
+            (x_off + (lon - min_lon) * cos_mid / span) as f32,
+            (y_off + (max_lat - lat) / span) as f32,
+        ]);
+        i += step;
+    }
+    let last = pts[pts.len() - 1];
+    out.push([
+        (x_off + (last.1 - min_lon) * cos_mid / span) as f32,
+        (y_off + (max_lat - last.0) / span) as f32,
+    ]);
+    out
 }
 
 /// List activities in the uploads dir, newest first. Used by the
@@ -744,13 +802,24 @@ fn backend_list_activities() -> Vec<SavedActivity> {
             .unwrap_or(0);
         // Prefer the activity's first-sample timestamp; fall back to file mtime
         // so timestamp-less or unreadable files still show *a* date.
-        let start_ms = render::activity::Activity::from_file(&path.to_string_lossy())
-            .ok()
+        let parsed = render::activity::Activity::from_file(&path.to_string_lossy()).ok();
+        let start_ms = parsed
+            .as_ref()
             .and_then(|a| a.start_time_ms)
             .unwrap_or(mtime_ms);
+        let duration_s = parsed
+            .as_ref()
+            .and_then(|a| a.elapsed_duration())
+            .filter(|d| d.is_finite() && *d > 0.0);
+        let track = parsed
+            .as_ref()
+            .map(|a| preview_track(&a.course))
+            .unwrap_or_default();
         items.push(SavedActivity {
             filename: name,
             start_ms,
+            duration_s,
+            track,
         });
     }
     items.sort_by_key(|a| std::cmp::Reverse(a.start_ms));
@@ -805,6 +874,21 @@ fn backend_default_output_dir() -> String {
     default_output_dir().to_string_lossy().to_string()
 }
 
+/// Free space on the volume holding the render output directory. The export
+/// dialog compares it against the estimated file size to warn before starting
+/// a render that won't fit. `free_bytes` is null when the query fails.
+#[tauri::command]
+fn backend_disk_free(output_dir: Option<String>) -> String {
+    let dir = output_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(default_output_dir);
+    serde_json::json!({
+        "dir": dir.to_string_lossy(),
+        "free_bytes": render::scene::available_disk_bytes(&dir),
+    })
+    .to_string()
+}
+
 /// Single source of truth for available fonts:
 /// bundled font files, user-installed font files, and system font families.
 #[tauri::command]
@@ -833,7 +917,13 @@ fn backend_list_fonts() -> Vec<FontItem> {
     items
 }
 
-/// Copy a user-picked .ttf/.otf into the user fonts dir; returns updated list.
+/// Import a user-picked font into the user fonts dir; returns updated list.
+///
+/// `.ttf`/`.otf` are copied as-is. `.woff`/`.woff2` are web fonts whose glyph
+/// tables are compressed inside a WOFF container — Skia's `new_from_data` only
+/// parses raw SFNT, so we decompress to SFNT bytes here and store those. The
+/// original name is preserved (e.g. `MyFont.woff2` -> `MyFont.woff2.ttf`) so a
+/// converted web font never collides with a real `MyFont.ttf`.
 #[tauri::command]
 fn backend_import_font(path: String) -> Result<Vec<FontItem>, String> {
     let src = Path::new(&path);
@@ -841,15 +931,36 @@ fn backend_import_font(path: String) -> Result<Vec<FontItem>, String> {
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase());
-    if !matches!(ext.as_deref(), Some("ttf") | Some("otf")) {
-        return Err("Font must be a .ttf or .otf file".into());
-    }
     let name = src
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| "Invalid font filename".to_string())?;
-    let dest = fonts_user_dir().join(name);
-    std::fs::copy(src, &dest).map_err(|e| format!("Could not import font: {e}"))?;
+    let user_dir = fonts_user_dir();
+
+    match ext.as_deref() {
+        Some("ttf") | Some("otf") => {
+            let dest = user_dir.join(name);
+            std::fs::copy(src, &dest).map_err(|e| format!("Could not import font: {e}"))?;
+        }
+        Some("woff") | Some("woff2") => {
+            let bytes = std::fs::read(src).map_err(|e| format!("Could not read font: {e}"))?;
+            let sfnt = if ext.as_deref() == Some("woff2") {
+                wuff::decompress_woff2(&bytes)
+            } else {
+                wuff::decompress_woff1(&bytes)
+            }
+            .map_err(|e| format!("Could not decode web font: {e:?}"))?;
+            // SFNT version tag `OTTO` means CFF/OpenType outlines -> .otf.
+            let sfnt_ext = if sfnt.starts_with(b"OTTO") {
+                "otf"
+            } else {
+                "ttf"
+            };
+            let dest = user_dir.join(format!("{name}.{sfnt_ext}"));
+            std::fs::write(&dest, &sfnt).map_err(|e| format!("Could not import font: {e}"))?;
+        }
+        _ => return Err("Font must be a .ttf, .otf, .woff, or .woff2 file".into()),
+    }
     Ok(backend_list_fonts())
 }
 
@@ -1146,8 +1257,8 @@ fn backend_upload(file_data: Vec<u8>, filename: String) -> Result<String, String
 /// needs it to map activity time onto the video's `creation_time` axis.
 fn gpx_metadata_response(filename: &str, path: &str) -> Result<String, String> {
     use chrono::{TimeZone, Utc};
-    let activity = render::activity::Activity::from_file(path)
-        .map_err(|e| format!("Could not read activity file: {e}"))?;
+    let activity =
+        load_activity_cached(path).map_err(|e| format!("Could not read activity file: {e}"))?;
     if !activity.has_wall_clock_time_axis() {
         return Err(
             "This activity file does not include usable timestamps. Cyclemetry needs activity timestamps to align the overlay timeline.".to_string(),
@@ -1168,6 +1279,8 @@ fn gpx_metadata_response(filename: &str, path: &str) -> Result<String, String> {
         "duration_seconds": duration,
         "has_data": duration > 0.0,
         "start_time": start_time,
+        "valid_attributes": activity.valid_attributes,
+        "has_session_calories": activity.session_total_calories.is_some(),
     })
     .to_string())
 }
@@ -1183,6 +1296,220 @@ async fn probe_video(path: String) -> Result<render::video::VideoProbe, String> 
     tokio::task::spawn_blocking(move || render::video::probe(&path))
         .await
         .map_err(|e| format!("Probe task join error: {e}"))?
+}
+
+// ─── Video streaming server ────────────────────────────────────────────────────
+//
+// WebKitGTK (Linux) does not reliably support the `asset://` custom protocol
+// for HTML5 video — range requests are mishandled and the <video> element
+// fails silently. A plain HTTP/1.1 server on localhost gives WebKitGTK a
+// well-understood transport with proper range support for seeking.
+//
+// The server starts lazily on the first `video_src_url` call. File paths are
+// base64url-encoded in the URL to avoid path-separator and percent-encoding
+// ambiguity on all platforms.
+
+const VIDEO_SERVER_HOST: &str = "127.0.0.1";
+const VIDEO_CHUNK_SIZE: usize = 65536;
+
+static VIDEO_SERVER_PORT: OnceLock<u16> = OnceLock::new();
+/// Paths registered via `video_src_url`; only these are served by the HTTP server.
+static VIDEO_ALLOWED_PATHS: OnceLock<Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+    OnceLock::new();
+
+fn video_allowed_paths() -> &'static Mutex<std::collections::HashSet<std::path::PathBuf>> {
+    VIDEO_ALLOWED_PATHS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+async fn ensure_video_server() -> u16 {
+    if let Some(&p) = VIDEO_SERVER_PORT.get() {
+        return p;
+    }
+    let listener = tokio::net::TcpListener::bind(format!("{VIDEO_SERVER_HOST}:0"))
+        .await
+        .expect("bind video server");
+    let port = listener.local_addr().unwrap().port();
+    if VIDEO_SERVER_PORT.set(port).is_ok() {
+        tokio::spawn(video_server_loop(listener));
+    }
+    VIDEO_SERVER_PORT.get().copied().unwrap_or(port)
+}
+
+/// Accept connections in a loop and spawn a handler task per connection.
+async fn video_server_loop(listener: tokio::net::TcpListener) {
+    loop {
+        if let Ok((conn, _)) = listener.accept().await {
+            tokio::spawn(handle_video_conn(conn));
+        }
+    }
+}
+
+async fn handle_video_conn(stream: tokio::net::TcpStream) {
+    use base64::Engine;
+    use std::io::SeekFrom;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
+
+    let (reader, mut writer) = stream.into_split();
+    let mut buf = BufReader::new(reader);
+
+    // Parse request line: "GET /<base64path> HTTP/1.1"
+    let mut line = String::new();
+    if buf.read_line(&mut line).await.is_err() {
+        return;
+    }
+    let parts: Vec<&str> = line.trim().splitn(3, ' ').collect();
+    if parts.len() < 2 {
+        return;
+    }
+    let url_path = parts[1].trim_start_matches('/');
+    let file_path = match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(url_path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(_) => return,
+        },
+        Err(_) => return,
+    };
+
+    // Only serve paths that were explicitly registered via video_src_url.
+    {
+        let allowed = video_allowed_paths().lock().unwrap();
+        if !allowed.contains(std::path::Path::new(&file_path)) {
+            return;
+        }
+    }
+
+    // Read headers — stop at the blank separator line
+    let mut range_start: u64 = 0;
+    let mut range_end: Option<u64> = None;
+    loop {
+        let mut header = String::new();
+        if buf.read_line(&mut header).await.is_err() {
+            break;
+        }
+        let trimmed = header.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        let lower = trimmed.to_lowercase();
+        if let Some(val) = lower.strip_prefix("range: bytes=") {
+            if let Some((s, e)) = val.split_once('-') {
+                range_start = s.parse().unwrap_or(0);
+                range_end = e.parse().ok();
+            }
+        }
+    }
+
+    let path = std::path::Path::new(&file_path);
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(_) => {
+            let _ = writer
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            return;
+        }
+    };
+    let file_size = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(_) => {
+            let _ = writer
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            return;
+        }
+    };
+
+    let content_type = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .as_deref()
+    {
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("avi") => "video/x-msvideo",
+        Some("mkv") => "video/x-matroska",
+        Some("webm") => "video/webm",
+        _ => "video/mp4",
+    };
+
+    if file_size == 0 {
+        let _ = writer
+            .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: 0\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n").as_bytes())
+            .await;
+        return;
+    }
+
+    let start = range_start;
+    let end = range_end.unwrap_or(file_size - 1).min(file_size - 1);
+
+    if start > end || start >= file_size {
+        let _ = writer
+            .write_all(
+                format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{file_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await;
+        return;
+    }
+
+    let length = end - start + 1;
+    let is_partial = range_start > 0 || range_end.is_some();
+
+    if start > 0 {
+        if file.seek(SeekFrom::Start(start)).await.is_err() {
+            return;
+        }
+    }
+
+    let status = if is_partial {
+        "206 Partial Content"
+    } else {
+        "200 OK"
+    };
+    let range_header = if is_partial {
+        format!("Content-Range: bytes {start}-{end}/{file_size}\r\n")
+    } else {
+        String::new()
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n{range_header}\r\n"
+    );
+    if writer.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+
+    let mut remaining = length;
+    let mut chunk = vec![0u8; VIDEO_CHUNK_SIZE];
+    while remaining > 0 {
+        let to_read = (chunk.len() as u64).min(remaining) as usize;
+        match file.read(&mut chunk[..to_read]).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if writer.write_all(&chunk[..n]).await.is_err() {
+                    break;
+                }
+                remaining -= n as u64;
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+/// Return an `http://127.0.0.1:{port}/<base64path>` URL that the webview can
+/// stream via plain HTTP/1.1 with full range-request support.
+#[tauri::command]
+async fn video_src_url(path: String) -> Result<String, String> {
+    use base64::Engine;
+    video_allowed_paths()
+        .lock()
+        .unwrap()
+        .insert(std::path::PathBuf::from(&path));
+    let port = ensure_video_server().await;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(path.as_bytes());
+    Ok(format!("http://{VIDEO_SERVER_HOST}:{port}/{encoded}"))
 }
 
 /// Return total activity distance and the overlay window bounds in metres.
@@ -1202,9 +1529,9 @@ async fn backend_activity_distance_info(
     let synthetic = gpx_path == "<synthetic>";
     let activity = if synthetic {
         let duration = (scene_end.ceil() as usize).max(60);
-        render::activity::Activity::synthetic(duration)
+        Arc::new(render::activity::Activity::synthetic(duration))
     } else {
-        render::activity::Activity::from_file(&gpx_path)?
+        load_activity_cached(&gpx_path)?
     };
     let total_m = activity.total_activity_distance;
     let scene = render::template::SceneConfig {
@@ -1216,12 +1543,18 @@ async fn backend_activity_distance_info(
         overlay_filename: None,
         start: Some(scene_start),
         end: Some(scene_end),
+        target_duration: None,
         decimal_rounding: None,
         color: None,
         opacity: None,
         layers: None,
         groups: Vec::new(),
         vars: std::collections::HashMap::new(),
+        rider_weight_kg: None,
+        units: None,
+        compact_units: None,
+        plot_scope: None,
+        lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
     Ok(serde_json::json!({
@@ -1232,6 +1565,18 @@ async fn backend_activity_distance_info(
     .to_string())
 }
 
+/// Returns the Unix timestamp (milliseconds) of the first GPS sample in an
+/// activity file, or `null` if the file has no timestamps (e.g. a manually
+/// authored GPX). Used by the frontend to compute the correct DST-aware UTC
+/// offset when the user picks a named timezone for the time-of-day overlay.
+#[tauri::command]
+async fn backend_activity_start_time_ms(gpx_filename: String) -> Option<i64> {
+    let path = resolve_gpx_path(&gpx_filename).ok()?.0;
+    load_activity_cached(&path)
+        .ok()
+        .and_then(|a| a.start_time_ms)
+}
+
 #[tauri::command]
 async fn backend_activity_metric_range(
     gpx_filename: String,
@@ -1239,6 +1584,8 @@ async fn backend_activity_metric_range(
     unit: Option<String>,
     scene_start: f64,
     scene_end: f64,
+    // For the W/kg metric only; a local editor setting, never persisted.
+    rider_weight_kg: Option<f32>,
 ) -> Result<String, String> {
     let gpx_path = match resolve_gpx_path(&gpx_filename) {
         Ok((p, _)) => p,
@@ -1247,9 +1594,9 @@ async fn backend_activity_metric_range(
     let synthetic = gpx_path == "<synthetic>";
     let activity = if synthetic {
         let duration = (scene_end.ceil() as usize).max(60);
-        render::activity::Activity::synthetic(duration)
+        Arc::new(render::activity::Activity::synthetic(duration))
     } else {
-        render::activity::Activity::from_file(&gpx_path)?
+        load_activity_cached(&gpx_path)?
     };
     let scene = render::template::SceneConfig {
         width: 1,
@@ -1260,12 +1607,18 @@ async fn backend_activity_metric_range(
         overlay_filename: None,
         start: Some(scene_start),
         end: Some(scene_end),
+        target_duration: None,
         decimal_rounding: None,
         color: None,
         opacity: None,
         layers: None,
         groups: Vec::new(),
         vars: std::collections::HashMap::new(),
+        rider_weight_kg: None,
+        units: None,
+        compact_units: None,
+        plot_scope: None,
+        lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
 
@@ -1273,7 +1626,7 @@ async fn backend_activity_metric_range(
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     for idx in 0..activity.data_len() {
-        let value = conversion.apply(activity.get_scalar(&metric, idx));
+        let value = conversion.apply(activity.get_metric(&metric, idx, rider_weight_kg));
         if value.is_finite() {
             min = min.min(value);
             max = max.max(value);
@@ -1554,6 +1907,81 @@ fn backend_overwrite_community_template(filename: String) -> Result<(), String> 
     Err("Only available in dev mode".to_string())
 }
 
+// ─── AI template generation ───────────────────────────────────────────────────
+
+/// Hosted proxy that holds the OpenRouter API key server-side. The desktop app
+/// only ever sees a prompt and the generated template — never the key.
+/// Override with `CYCLEMETRY_GENERATE_URL` for local website development.
+#[cfg(debug_assertions)]
+const GENERATE_TEMPLATE_URL: &str = "http://localhost:3000/api/generate-template";
+#[cfg(not(debug_assertions))]
+const GENERATE_TEMPLATE_URL: &str = "https://cyclemetry.walkersutton.com/api/generate-template";
+
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> &'static reqwest::Client {
+    HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent("cyclemetry-app")
+            .timeout(std::time::Duration::from_secs(90))
+            .build()
+            .expect("http client")
+    })
+}
+
+/// Create or edit a template from a natural-language prompt. Pass
+/// `current_template` to edit it in place; omit it to generate a new one.
+/// Returns the generated template JSON (authored at 4K) after validating that
+/// it deserializes into a renderable template.
+#[tauri::command]
+async fn backend_generate_template(
+    prompt: String,
+    current_template: Option<serde_json::Value>,
+) -> Result<String, String> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return Err("Prompt cannot be empty".to_string());
+    }
+
+    let url = std::env::var("CYCLEMETRY_GENERATE_URL")
+        .unwrap_or_else(|_| GENERATE_TEMPLATE_URL.to_string());
+
+    let mut body = serde_json::json!({ "prompt": prompt });
+    if let Some(current) = current_template {
+        body["currentTemplate"] = current;
+    }
+
+    let resp = http_client()
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Network error: {e}"))?;
+
+    let status = resp.status();
+    let payload: serde_json::Value = resp.json().await.map_err(|e| format!("Parse error: {e}"))?;
+
+    if !status.is_success() {
+        let msg = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Template generation failed");
+        return Err(msg.to_string());
+    }
+
+    let template = payload
+        .get("template")
+        .cloned()
+        .ok_or("Response did not include a template")?;
+
+    // Validate that the generated JSON deserializes into a renderable template
+    // before handing it to the editor.
+    render::template::Template::from_value_scaled(template.clone(), None)
+        .map_err(|e| format!("Generated template was invalid: {e}"))?;
+
+    serde_json::to_string(&template).map_err(|e| e.to_string())
+}
+
 // ─── Native Rust renderer ─────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]
@@ -1574,6 +2002,56 @@ struct DemoCache {
     scene_cache: render::frame::SceneCache,
 }
 type SharedDemoCache = Arc<Mutex<Option<DemoCache>>>;
+
+/// Cheap identity stamp for a ride file: (byte length, mtime seconds).
+/// `None` for the synthetic pseudo-path or when the file can't be statted.
+fn gpx_file_stamp(path: &str) -> Option<(u64, i64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    Some((meta.len(), mtime))
+}
+
+/// Process-wide cache of the most recently parsed ride file.
+///
+/// A single config change fans out into many commands that each need the
+/// parsed activity — the preview rebuild, one metric-range call per meter
+/// metric, the distance-slider info. Parsing a large FIT ride costs seconds of
+/// CPU, so without this cache a timeline-trim change ran ~a dozen full parses
+/// in parallel. Callers still window/resample per their own scene params.
+struct ParsedActivity {
+    path: String,
+    stamp: Option<(u64, i64)>,
+    activity: Arc<render::activity::Activity>,
+}
+static PARSED_ACTIVITY: Mutex<Option<ParsedActivity>> = Mutex::new(None);
+
+/// Parse `path` or return the cached parse if the file is unchanged.
+/// The parse deliberately happens while holding the lock: concurrent misses
+/// for the same file wait for one parse instead of racing N identical ones.
+fn load_activity_cached(path: &str) -> Result<Arc<render::activity::Activity>, String> {
+    let stamp = gpx_file_stamp(path);
+    let mut guard = PARSED_ACTIVITY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.as_ref()
+        && entry.path == path
+        && entry.stamp == stamp
+        // An unreadable stamp can't prove the file is unchanged — re-parse.
+        && entry.stamp.is_some()
+    {
+        return Ok(entry.activity.clone());
+    }
+    let activity = Arc::new(render::activity::Activity::from_file(path)?);
+    *guard = Some(ParsedActivity {
+        path: path.to_string(),
+        stamp,
+        activity: activity.clone(),
+    });
+    Ok(activity)
+}
 
 fn quick_hash(s: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
@@ -1610,20 +2088,52 @@ async fn native_render(
     output_dir: Option<String>,
     target_width: Option<u32>,
     target_height: Option<u32>,
+    export_format: Option<String>,
+    stitch_video_path: Option<String>,
+    stitch_video_in: Option<f64>,
+    // Transparent overlay exports: when true, emit the full canvas (dead space
+    // around the overlay) instead of cropping to the visible elements. Defaults
+    // to false (crop + placement-offset sidecar). Ignored for stitched.
+    full_frame: Option<bool>,
+    // Rider weight (kg) for the W/kg metric. A local editor setting, never part
+    // of the saved template — see `SceneConfig::rider_weight_kg`.
+    rider_weight_kg: Option<f32>,
     state: tauri::State<'_, SharedRenderState>,
 ) -> Result<String, String> {
     log::info!(
-        "native_render: requested gpx={gpx_filename}, output_dir={:?}, target={:?}x{:?}",
+        "native_render: requested gpx={gpx_filename}, output_dir={:?}, target={:?}x{:?}, format={:?}, stitch={:?}@{:?}s",
         output_dir,
         target_width,
-        target_height
+        target_height,
+        export_format,
+        stitch_video_path,
+        stitch_video_in
     );
+    let export_format = export_format
+        .as_deref()
+        .map(render::scene::ExportFormat::from_str_lossy)
+        .unwrap_or_default();
+    let stitch = stitch_video_path.map(|video_path| render::scene::StitchOptions {
+        video_path,
+        video_in: stitch_video_in.unwrap_or(0.0),
+    });
+    if export_format == render::scene::ExportFormat::Stitched {
+        match &stitch {
+            None => return Err("Stitched export requires a source video".to_string()),
+            Some(s) if !std::path::Path::new(&s.video_path).exists() => {
+                return Err(format!("Source video not found: {}", s.video_path));
+            }
+            _ => {}
+        }
+    }
     let target = match (target_width, target_height) {
         (Some(w), Some(h)) => Some((w, h)),
         _ => None,
     };
-    let template = render::template::Template::from_value_scaled(config.clone(), target)
+    let mut template = render::template::Template::from_value_scaled(config.clone(), target)
         .map_err(|e| format!("Template parse error: {e}"))?;
+    // Weight is injected here, after parsing — it never rides in the template JSON.
+    template.scene.rider_weight_kg = rider_weight_kg;
     log::info!(
         "native_render: template parsed ({} elements, {}x{} @ {}fps)",
         template.elements.len(),
@@ -1631,7 +2141,12 @@ async fn native_render(
         template.scene.height,
         template.scene.fps
     );
-    let output_path = resolve_output_path(&config, output_dir.as_deref());
+    let output_ext = if export_format == render::scene::ExportFormat::Stitched {
+        "mp4"
+    } else {
+        "mov"
+    };
+    let output_path = resolve_output_path(&config, output_dir.as_deref(), output_ext);
     let fonts_dir = resolve_fonts_dir();
     let (gpx_path, _) = resolve_gpx_path(&gpx_filename)?;
     log::info!("native_render: resolved gpx={gpx_path}, output={output_path}");
@@ -1644,6 +2159,7 @@ async fn native_render(
             frames_rendered: s.progress.frames_rendered.clone(),
             total_frames: s.progress.total_frames.clone(),
             cancelled: s.progress.cancelled.clone(),
+            paused_low_disk: s.progress.paused_low_disk.clone(),
         }
     };
     let state_clone = state.inner().clone();
@@ -1652,6 +2168,10 @@ async fn native_render(
 
     tokio::task::spawn_blocking(move || {
         log::info!("native_render: worker started");
+        // Held for the whole render: without it, minimizing the window lets macOS
+        // App Nap demote these workers to the efficiency cores mid-export. Dropped
+        // when the worker returns, panic or not.
+        let _activity = activity::RenderActivity::begin("Rendering video");
         // catch_unwind ensures is_running is always cleared even if render_video panics
         // (e.g. Skia surface failure, rayon worker panic). Without this, a panic would
         // silently swallow the JoinHandle error and leave is_running=true forever.
@@ -1663,6 +2183,9 @@ async fn native_render(
                 &output_path,
                 &fonts_dir,
                 &assets_dirs,
+                export_format,
+                stitch.as_ref(),
+                full_frame.unwrap_or(false),
                 &progress_clone,
             )
         }))
@@ -1710,6 +2233,7 @@ async fn native_progress(state: tauri::State<'_, SharedRenderState>) -> Result<S
         "total_frames": total,
         "fraction": fraction,
         "is_running": s.is_running,
+        "paused_low_disk": s.progress.paused_low_disk.load(std::sync::atomic::Ordering::Relaxed),
         "error": s.error,
     })
     .to_string())
@@ -1736,6 +2260,20 @@ async fn native_demo(
     preview_fps: u32,
     target_width: Option<u32>,
     target_height: Option<u32>,
+    // Zoomed-preview supersampling. When the output dims are present, only the
+    // scene window (view_x,view_y,view_w,view_h) is rendered, magnified into a
+    // view_out_w × view_out_h surface so text stays crisp at any zoom. The cache
+    // is still keyed by target_width/height, so the zoomed crop reuses the same
+    // base SceneCache the un-zoomed frame built (no rebuild on zoom/pan).
+    view_x: Option<f32>,
+    view_y: Option<f32>,
+    view_w: Option<f32>,
+    view_h: Option<f32>,
+    view_out_w: Option<u32>,
+    view_out_h: Option<u32>,
+    // Rider weight (kg) for the W/kg metric. A local editor setting, never part
+    // of the saved template — see `SceneConfig::rider_weight_kg`.
+    rider_weight_kg: Option<f32>,
     demo_cache: tauri::State<'_, SharedDemoCache>,
 ) -> Result<String, String> {
     let target = match (target_width, target_height) {
@@ -1744,12 +2282,27 @@ async fn native_demo(
     };
     // Preview canvas = chosen output resolution (so aspect ratio is honored).
     let wh = target.unwrap_or_else(|| template_value_wh(&config));
+    let view = match (view_out_w, view_out_h) {
+        (Some(ow), Some(oh)) => Some(render::frame::ViewTransform {
+            vx: view_x.unwrap_or(0.0),
+            vy: view_y.unwrap_or(0.0),
+            vw: view_w.unwrap_or(wh.0 as f32),
+            vh: view_h.unwrap_or(wh.1 as f32),
+            out_w: ow,
+            out_h: oh,
+        }),
+        _ => None,
+    };
     let preview_fps = preview_fps.max(1);
     if gpx_filename.is_empty() || gpx_filename == "null" || gpx_filename == "undefined" {
         return Err("No activity selected".to_string());
     }
-    // Include preview_fps + target in cache hash so changing either rebuilds.
-    let config_hash = quick_hash(&format!("{}:{}:{:?}", config, preview_fps, target));
+    // Include preview_fps + target + rider weight in cache hash so changing any
+    // of them rebuilds (weight isn't in `config`, so it must be hashed here).
+    let config_hash = quick_hash(&format!(
+        "{}:{}:{:?}:{:?}",
+        config, preview_fps, target, rider_weight_kg
+    ));
     // If a previously selected activity can no longer be resolved, preview
     // synthetic sample data rather than failing the whole preview.
     let (gpx_path, gpx_warning) = match resolve_gpx_path(&gpx_filename) {
@@ -1765,7 +2318,7 @@ async fn native_demo(
     let fonts_dir = resolve_fonts_dir();
     let cache_arc = demo_cache.inner().clone();
 
-    let (rgba, elements) = tokio::task::spawn_blocking(move || {
+    let (rgba, elements, out_wh) = tokio::task::spawn_blocking(move || {
         let mut guard = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
 
         let needs_rebuild = match &*guard {
@@ -1774,21 +2327,32 @@ async fn native_demo(
         };
 
         if needs_rebuild {
-            let template = render::template::Template::from_value_scaled(config, target)
+            let mut template = render::template::Template::from_value_scaled(config, target)
                 .map_err(|e| format!("Template parse error: {e}"))?;
+            // Weight is injected here, after parsing — it never rides in the template JSON.
+            template.scene.rider_weight_kg = rider_weight_kg;
 
             let synthetic = gpx_path == "<synthetic>";
-            let activity = if synthetic {
-                render::activity::Activity::synthetic(60)
+            // Config-only rebuilds (timeline trim, element edits) reuse the
+            // parsed ride via the shared cache; only a changed file re-parses.
+            let source = if synthetic {
+                Arc::new(render::activity::Activity::synthetic(60))
             } else {
-                render::activity::Activity::from_file(&gpx_path)
-                    .map_err(|e| format!("GPX parse error: {e}"))?
+                load_activity_cached(&gpx_path).map_err(|e| format!("GPX parse error: {e}"))?
             };
             let mut preview_scene = template.scene.clone();
             preview_scene.fps = preview_fps;
+            // The preview scrubs ride-time across the whole window; the editor
+            // indexes frames by ride-second × preview_fps. A time-lapse
+            // (target_duration) would instead compress the window into a handful
+            // of output frames, breaking that mapping (every later scrub position
+            // would clamp to the last frame). So the preview always samples the
+            // full window at real time; the frontend plays it back fast to
+            // reflect the time-lapse output length.
+            preview_scene.target_duration = None;
             let mut preview_template = template.clone();
             preview_template.scene = preview_scene;
-            let activity = activity
+            let activity = source
                 .sample_for_scene(&preview_template.scene, synthetic)
                 .map_err(|e| format!("Activity timeline error: {e}"))?;
 
@@ -1815,12 +2379,32 @@ async fn native_demo(
         // frame_index is relative to trimmed+interpolated activity start (0-based).
         let frame_idx = (frame_index as usize).min(cached.activity.data_len().saturating_sub(1));
 
+        if let Some(v) = &view {
+            // Zoomed crop: supersample just the visible window. No element
+            // measurement — the un-zoomed base frame already owns the overlay's
+            // coordinate space; this layer is purely a crispness enhancement.
+            let rgba = render::frame::render_frame(
+                frame_idx,
+                &cached.scene_cache,
+                &cached.activity,
+                &cached.template,
+                None,
+                Some(v),
+            );
+            return Ok::<(Vec<u8>, Vec<render::frame::ElementBounds>, (u32, u32)), String>((
+                rgba,
+                Vec::new(),
+                (v.out_w, v.out_h),
+            ));
+        }
+
         // Preview renders the full frame (placement context); no crop.
         let rgba = render::frame::render_frame(
             frame_idx,
             &cached.scene_cache,
             &cached.activity,
             &cached.template,
+            None,
             None,
         );
         let elements = render::frame::measure_elements(
@@ -1829,17 +2413,22 @@ async fn native_demo(
             &cached.template,
             &fonts_dir,
         );
-        Ok::<(Vec<u8>, Vec<render::frame::ElementBounds>), String>((rgba, elements))
+        Ok::<(Vec<u8>, Vec<render::frame::ElementBounds>, (u32, u32)), String>((rgba, elements, wh))
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))??;
 
-    let png = rgba_to_png(&rgba, wh);
+    let png = rgba_to_png(&rgba, out_wh);
     use base64::{Engine as _, engine::general_purpose};
     let b64 = general_purpose::STANDARD.encode(&png);
     Ok(serde_json::json!({
         "image": format!("data:image/png;base64,{b64}"),
         "elements": elements,
+        // The dims the frame was actually rendered + measured at. The frontend
+        // keys the canvas buffer and the WYSIWYG overlay's coordinate space off
+        // these so they track the displayed frame, not an in-flight render target.
+        "width": out_wh.0,
+        "height": out_wh.1,
         "warning": gpx_warning,
     })
     .to_string())
@@ -1900,10 +2489,9 @@ async fn native_benchmark(
     tokio::task::spawn_blocking(move || {
         let synthetic = gpx_path == "<synthetic>";
         let activity = if synthetic {
-            render::activity::Activity::synthetic(60)
+            Arc::new(render::activity::Activity::synthetic(60))
         } else {
-            render::activity::Activity::from_file(&gpx_path)
-                .map_err(|e| format!("GPX parse: {e}"))?
+            load_activity_cached(&gpx_path).map_err(|e| format!("GPX parse: {e}"))?
         };
         let activity = activity
             .sample_for_scene(&template.scene, synthetic)
@@ -1932,15 +2520,99 @@ async fn native_benchmark(
             .collect();
         // Three warm-up frames to prime font/surface/path caches before timing.
         for &idx in indices.iter().take(3) {
-            let _ = render::frame::render_frame(idx, &cache, &activity, &template, None);
+            let _ = render::frame::render_frame(idx, &cache, &activity, &template, None, None);
         }
         let t0 = std::time::Instant::now();
         for &idx in &indices {
-            let _ = render::frame::render_frame(idx, &cache, &activity, &template, None);
+            let _ = render::frame::render_frame(idx, &cache, &activity, &template, None, None);
         }
         let elapsed_ms = t0.elapsed().as_millis() as u64;
 
         Ok(serde_json::json!({ "frames": n, "elapsed_ms": elapsed_ms }).to_string())
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
+}
+
+/// Runs a short real export — full pipeline including the FFmpeg encode — to a
+/// throwaway temp file and reports measured wall time and encoded size. The
+/// frontend uses this to calibrate render-time and file-size estimates for a
+/// codec on this machine, instead of deriving them from another codec's
+/// numbers via hardcoded ratios.
+#[tauri::command]
+async fn native_calibrate_export(
+    config: serde_json::Value,
+    gpx_filename: String,
+    export_format: String,
+    seconds: Option<f64>,
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+) -> Result<String, String> {
+    let format = render::scene::ExportFormat::from_str_lossy(&export_format);
+    if format == render::scene::ExportFormat::Stitched {
+        // Estimating a stitched export would need the source footage too;
+        // its numbers come from real exports instead.
+        return Err("Calibration is not supported for stitched export".to_string());
+    }
+    let target = match (target_width, target_height) {
+        (Some(w), Some(h)) => Some((w, h)),
+        _ => None,
+    };
+    let mut template = render::template::Template::from_value_scaled(config, target)
+        .map_err(|e| format!("Template parse error: {e}"))?;
+    // Clip the scene window to a short slice at the overlay start: same
+    // template, resolution, and crop as the real export — just brief.
+    let seconds = seconds.unwrap_or(3.0).clamp(1.0, 10.0);
+    let start = template.scene.start.unwrap_or(0.0);
+    let end = template
+        .scene
+        .end
+        .map_or(start + seconds, |e| e.min(start + seconds));
+    template.scene.start = Some(start);
+    template.scene.end = Some(end.max(start + 1.0));
+
+    let fonts_dir = resolve_fonts_dir();
+    let (gpx_path, _) = resolve_gpx_path(&gpx_filename)?;
+    let assets_dirs_owned = assets_search_dirs_vec();
+
+    tokio::task::spawn_blocking(move || {
+        let output_path = std::env::temp_dir()
+            .join(format!("cyclemetry-calibrate-{export_format}.mov"))
+            .to_string_lossy()
+            .into_owned();
+        let progress = render::scene::RenderProgress::new();
+        let assets_dirs: Vec<&str> = assets_dirs_owned.iter().map(String::as_str).collect();
+        let t0 = std::time::Instant::now();
+        let result = render::scene::render_video(
+            &gpx_path,
+            &template,
+            &output_path,
+            &fonts_dir,
+            &assets_dirs,
+            format,
+            None,
+            // Calibration measures bits-per-pixel-second, which is independent
+            // of crop vs full-frame — use the default (cropped) path.
+            false,
+            &progress,
+        );
+        let elapsed_ms = t0.elapsed().as_millis() as u64;
+        let bytes = std::fs::metadata(&output_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let _ = std::fs::remove_file(&output_path);
+        let _ = std::fs::remove_file(format!("{output_path}.placement.txt"));
+        result?;
+        let (frames, _) = progress.snapshot();
+        if frames == 0 || bytes == 0 {
+            return Err("Test render produced no output".to_string());
+        }
+        Ok(serde_json::json!({
+            "frames": frames,
+            "elapsed_ms": elapsed_ms,
+            "bytes": bytes,
+        })
+        .to_string())
     })
     .await
     .map_err(|e| format!("Join error: {e}"))?
@@ -1961,6 +2633,10 @@ fn record_gpx_opened(app: tauri::AppHandle, path: String) {
 // ─── App entry point ──────────────────────────────────────────────────────────
 
 pub fn run() {
+    // The render core can't know per-platform app-data paths; hand it the
+    // user fonts dir so load_typeface can find custom fonts.
+    render::frame::set_user_fonts_dir(fonts_user_dir());
+
     // On Windows (release), panics produce no visible output — write a crash file
     // to %TEMP% so the user can report it. Also write a startup marker so we know
     // the process launched at all if there are no logs.
@@ -2008,12 +2684,14 @@ pub fn run() {
             native_cancel,
             native_demo,
             native_benchmark,
+            native_calibrate_export,
             backend_list_templates,
             backend_get_template,
             backend_save_template,
             backend_import_template,
             backend_open_templates,
             backend_default_output_dir,
+            backend_disk_free,
             backend_list_fonts,
             backend_import_font,
             backend_list_assets,
@@ -2030,15 +2708,23 @@ pub fn run() {
             backend_dev_clear_cache,
             backend_upload,
             probe_video,
+            video_src_url,
             backend_community_templates,
             backend_install_community_template,
             backend_overwrite_community_template,
+            backend_generate_template,
             backend_delete_template,
             backend_save_template_preview,
             backend_report_issue,
             backend_activity_distance_info,
+            backend_activity_start_time_ms,
             backend_activity_metric_range,
             record_gpx_opened,
+            intervals::intervals_status,
+            intervals::intervals_connect,
+            intervals::intervals_disconnect,
+            intervals::intervals_activities,
+            intervals::intervals_import_activity,
         ])
         .setup(move |app| {
             // Init logging FIRST — if anything below panics/fails, we at least have a log.
@@ -2255,9 +2941,15 @@ pub fn run() {
                         &edit_redo,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::cut(app, None)?,
+                        // WKWebView only gets ⌘C/⌘V in text fields through
+                        // these native items. The page sees the keydown first,
+                        // so the canvas element shortcuts still win.
+                        &PredefinedMenuItem::copy(app, None)?,
+                        &PredefinedMenuItem::paste(app, None)?,
+                        &PredefinedMenuItem::select_all(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
                         &edit_copy,
                         &edit_paste,
-                        &PredefinedMenuItem::select_all(app, None)?,
                     ],
                 )?;
 
@@ -2364,6 +3056,33 @@ pub fn run() {
                     ],
                 )?;
                 app.set_menu(menu)?;
+
+                // macOS shows a Spotlight-style search field at the top of the
+                // Help menu, but only once AppKit knows which submenu *is* the
+                // Help menu. Because Tauri installs the menu programmatically
+                // after launch, AppKit's title-based auto-detection has already
+                // run and found nothing — so point `helpMenu` at our "Help"
+                // submenu explicitly to opt back into the search field.
+                {
+                    use objc2::MainThreadMarker;
+                    use objc2_app_kit::NSApplication;
+                    let mtm = MainThreadMarker::new().expect("setup must run on main thread");
+                    let ns_app = NSApplication::sharedApplication(mtm);
+                    if let Some(main_menu) = ns_app.mainMenu() {
+                        for i in 0..main_menu.numberOfItems() {
+                            let Some(item) = main_menu.itemAtIndex(i) else {
+                                continue;
+                            };
+                            let Some(submenu) = item.submenu() else {
+                                continue;
+                            };
+                            if submenu.title().to_string() == "Help" {
+                                ns_app.setHelpMenu(Some(&submenu));
+                                break;
+                            }
+                        }
+                    }
+                }
 
                 app.on_menu_event(|app_handle, event| {
                     use tauri::Emitter;
@@ -2732,4 +3451,47 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_activity_cached;
+
+    /// The parsed-activity cache must return the same parse for an unchanged
+    /// file and re-parse when the file's content (stamp) changes — this is
+    /// what collapses the N-parses-per-timeline-trim storm into one.
+    #[test]
+    fn parsed_activity_cache_hits_and_invalidates() {
+        let gpx = |elev: &str| {
+            format!(
+                r#"<gpx><trk><trkseg>
+                <trkpt lat="1" lon="2"><ele>{elev}</ele><time>2026-01-01T00:00:00Z</time></trkpt>
+                <trkpt lat="1" lon="2.001"><ele>{elev}</ele><time>2026-01-01T00:00:02Z</time></trkpt>
+                </trkseg></trk></gpx>"#
+            )
+        };
+        let dir = std::env::temp_dir().join("cyclemetry-cache-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ride.gpx");
+        let path_str = path.to_string_lossy().to_string();
+
+        std::fs::write(&path, gpx("100")).unwrap();
+        let a = load_activity_cached(&path_str).unwrap();
+        let b = load_activity_cached(&path_str).unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(&a, &b),
+            "unchanged file should hit cache"
+        );
+
+        // Different content length → different stamp → fresh parse.
+        std::fs::write(&path, gpx("1234.5")).unwrap();
+        let c = load_activity_cached(&path_str).unwrap();
+        assert!(
+            !std::sync::Arc::ptr_eq(&a, &c),
+            "changed file should re-parse"
+        );
+        assert_ne!(a.elevation[0], c.elevation[0]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

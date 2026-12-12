@@ -1,7 +1,7 @@
 <div align="center">
   <img src="resources/brand/logo192.png" width="68" alt="Cyclemetry">
   <h1>Cyclemetry</h1>
-  <p><strong>Open-source desktop app for creating cycling telemetry video overlays from GPX data.</strong><br>
+  <p><strong>Open-source desktop app for creating cycling telemetry video overlays from GPS data.</strong><br>
   Import a ride, design your overlay in a live editor, and export a finished video — no subscription, no cloud.</p>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-crimson?style=flat-square)](LICENSE)
@@ -85,17 +85,19 @@ Videos made with Cyclemetry. Click any thumbnail to watch on YouTube.
 
 → **[cyclemetry.walkersutton.com/videos](https://cyclemetry.walkersutton.com/videos)** · submit your own video
 
-## Built with
+## Star History
 
-| Layer        | Technology              |
-| ------------ | ----------------------- |
-| UI           | Svelte 5 + Vite         |
-| Shell        | Tauri 2                 |
-| Rendering    | Rust (native pipeline)  |
-| Video export | FFmpeg                  |
-| Platforms    | macOS · Windows · Linux |
+<div align="center">
+<a href="https://www.star-history.com/?type=date&repos=walkersutton%2Fcyclemetry">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=walkersutton/cyclemetry&type=date&theme=dark&legend=top-left&sealed_token=C_wPtdJfn-R4duwKvzICzM-Z5oamESqYb2tQ4JkTkhxxihEDmua5myAqphau9WoqW5RQLqLLqzV3qprj2-IJ7JWedYd3xrlUY93fsrlOuxM5Gd_j953g3D2uTieTtRkGnaiIWS5oCsj82P2cRqcpK-wq8Bwoz11pGYri6OdHTAzfxSF3gK_ikzrm-ere" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=walkersutton/cyclemetry&type=date&legend=top-left&sealed_token=C_wPtdJfn-R4duwKvzICzM-Z5oamESqYb2tQ4JkTkhxxihEDmua5myAqphau9WoqW5RQLqLLqzV3qprj2-IJ7JWedYd3xrlUY93fsrlOuxM5Gd_j953g3D2uTieTtRkGnaiIWS5oCsj82P2cRqcpK-wq8Bwoz11pGYri6OdHTAzfxSF3gK_ikzrm-ere" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=walkersutton/cyclemetry&type=date&legend=top-left&sealed_token=C_wPtdJfn-R4duwKvzICzM-Z5oamESqYb2tQ4JkTkhxxihEDmua5myAqphau9WoqW5RQLqLLqzV3qprj2-IJ7JWedYd3xrlUY93fsrlOuxM5Gd_j953g3D2uTieTtRkGnaiIWS5oCsj82P2cRqcpK-wq8Bwoz11pGYri6OdHTAzfxSF3gK_ikzrm-ere" />
+ </picture>
+</a>
+</div>
 
-## Development
+## Developing
 
 Local setup, resource bundling, and release steps: **[cyclemetry.walkersutton.com/developing](https://cyclemetry.walkersutton.com/developing)**
 

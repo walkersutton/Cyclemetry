@@ -1,7 +1,18 @@
 import { open } from '@tauri-apps/plugin-dialog'
 import * as backend from '../api/backend.js'
-import { parseLocalStorage } from '../lib/utils.js'
+import {
+  parseLocalStorage,
+  dialogExtensions,
+  exportBitsPerPixelSecond,
+} from '../lib/utils.js'
 import { elementTypeName } from '../lib/elementTypes.js'
+import {
+  assignIds,
+  cloneComposite,
+  compositeGroupOf,
+  groupMembers,
+  isComposite,
+} from '../lib/composites.js'
 import { stripDefaults } from '../lib/stripDefaults.js'
 import { normalizeElementUpdates } from '../lib/templateSchema.js'
 import {
@@ -19,17 +30,31 @@ if (import.meta.env.DEV && sessionStorage.getItem('dev_reset') === '1') {
 // ProRes 4444 bitrate varies wildly with overlay density, so calibration is
 // keyed by template. The empty-string slot is the cross-template fallback used
 // before a given template has been rendered.
+
+// Timeline seconds rendered by the export-estimate test render — long enough
+// to amortize FFmpeg/cache startup, short enough to stay a "quick test".
+const CALIBRATION_SECONDS = 4
+
 function loadExportSizeCalibration() {
   const empty = { templates: {} }
   const stored = parseLocalStorage('exportSizeCalibration')
-  if (stored && typeof stored === 'object' && stored.templates) return stored
+  if (stored && typeof stored === 'object' && stored.templates) {
+    // Migrate v1 per-template entries ({ bps, n }) to per-format
+    // ({ prores: { bps, n } }) — all pre-format-picker renders were ProRes.
+    const templates = {}
+    for (const [key, val] of Object.entries(stored.templates)) {
+      templates[key] = val?.bps > 0 ? { prores: val } : val
+    }
+    return { templates }
+  }
 
   // Migrate the pre-per-template single-value key, if present.
   const legacy = parseFloat(
     localStorage.getItem('exportSizeBitsPerPixelSecond') ?? '',
   )
   localStorage.removeItem('exportSizeBitsPerPixelSecond')
-  if (legacy > 0) return { templates: { '': { bps: legacy, n: 1 } } }
+  if (legacy > 0)
+    return { templates: { '': { prores: { bps: legacy, n: 1 } } } }
   return empty
 }
 
@@ -76,12 +101,66 @@ export function createAppState() {
   const initialActivityDuration =
     storedGpxFilename && storedActivityDuration > 0 ? storedActivityDuration : 0
   let activityDuration = $state(initialActivityDuration)
+  let activityMetrics = $state(
+    storedGpxFilename ? (parseLocalStorage('activityMetrics') ?? null) : null,
+  )
+  let hasSessionCalories = $state(
+    storedGpxFilename
+      ? localStorage.getItem('hasSessionCalories') === 'true'
+      : false,
+  )
   let selectedSecond = $state(
     parseInt(localStorage.getItem('selectedSecond') ?? '0'),
   )
   let loadedTemplateFilename = $state(
     localStorage.getItem('loadedTemplateFilename') ?? null,
   )
+  // Rider weight for the W/kg (power_to_weight) metric. Deliberately kept out of
+  // the template/scene config so it is never saved into or shared via a template
+  // (weight is sensitive personal data). Stored only on this device, and passed
+  // to the renderer as a separate argument.
+  const storedRiderWeight = parseFloat(
+    localStorage.getItem('riderWeight') ?? '',
+  )
+  let riderWeight = $state(
+    Number.isFinite(storedRiderWeight) ? storedRiderWeight : null,
+  )
+  let riderWeightUnit = $state(localStorage.getItem('riderWeightUnit') ?? 'kg')
+  // Weight in kilograms for the renderer, or null when unset/invalid.
+  function resolvedRiderWeightKg() {
+    if (
+      riderWeight == null ||
+      !Number.isFinite(riderWeight) ||
+      riderWeight <= 0
+    )
+      return null
+    return riderWeightUnit === 'lb' ? riderWeight * 0.45359237 : riderWeight
+  }
+  // Whether the loaded template renders W/kg anywhere.
+  function templateUsesRiderWeight() {
+    return (config?.elements ?? []).some((e) => e.value === 'power_to_weight')
+  }
+  // Unit system ("metric" | "imperial") for every readout left on Auto —
+  // per-element unit overrides still win. An app-level preference like rider
+  // weight: configured once in Settings, stored on this device, injected into
+  // the config at render time (withAppSettings) and never saved into the
+  // template. Seeded from a pre-existing scene.units so upgrading keeps the
+  // user's current choice.
+  let units = $state(
+    localStorage.getItem('units') ??
+      (_persisted?.scene?.units === 'imperial' ? 'imperial' : 'metric'),
+  )
+  // Compound-unit style for compound speed units: false → "km/h" (default),
+  // true → "kmh". App-level like `units`: stored on this device, injected into
+  // scene.compact_units at render, never saved into the template.
+  let compactUnits = $state(
+    (localStorage.getItem('compactUnits') ??
+      String(_persisted?.scene?.compact_units === true)) === 'true',
+  )
+  // Whether plots keep drawing the whole ride when the timeline is trimmed;
+  // a plot's own `scope` still wins. App-level like `units`: injected into
+  // scene.plot_scope at render, never saved into the template.
+  let plotWholeRide = $state(localStorage.getItem('plotWholeRide') === 'true')
   let outputDir = $state(localStorage.getItem('outputDir') ?? null)
   let defaultOutputDir = $state(null)
   let outputWidth = $state(
@@ -89,6 +168,16 @@ export function createAppState() {
   )
   let outputHeight = $state(
     parseInt(localStorage.getItem('outputHeight') ?? '2160'),
+  )
+  // Export format: 'prores' (ProRes 4444, default) or 'qtrle' (QuickTime
+  // Animation), both transparent-overlay .mov files; or 'stitched' — an H.264
+  // .mp4 with the overlay composited onto the reference video.
+  let exportFormat = $state(localStorage.getItem('exportFormat') ?? 'prores')
+  // For transparent overlay exports: emit the full canvas (transparent dead
+  // space around the overlay, drop-in at 0,0) instead of cropping to the
+  // visible elements. Defaults to false (crop + placement-offset sidecar).
+  let exportFullFrame = $state(
+    localStorage.getItem('exportFullFrame') === 'true',
   )
   // Snapshot of `config` as it was last loaded/saved. Used to detect unsaved
   // template edits. Output resolution lives outside `config`, so switching a
@@ -99,12 +188,21 @@ export function createAppState() {
   )
 
   // ── Transient ────────────────────────────────────────────────────────────────
-  let copiedElement = $state(null) // the copied element object — in-memory clipboard
+  // In-memory clipboard: { element } for a single element, or
+  // { composite: { name, elements } } for a whole composite.
+  let clipboard = $state(null)
+  // Preview frame rate is fully automatic — the CenterCanvas tuner adapts it to
+  // measured render throughput (balancing preview smoothness against resource
+  // use). Persisted only as a sensible starting point; it's re-tuned each session.
   let previewFps = $state(parseInt(localStorage.getItem('previewFps') ?? '5'))
   let benchmarking = $state(false)
   let lastRenderFps = $state(
     parseFloat(localStorage.getItem('lastRenderFps') ?? '') || null,
   )
+  // Wall-clock render throughput from real exports, keyed by codec — qtrle's
+  // software encode can pace differently than hardware ProRes. `lastRenderFps`
+  // stays the codec-agnostic fallback (benchmarks measure render-only).
+  let renderFpsByFormat = $state(parseLocalStorage('renderFpsByFormat') ?? {})
   let exportSizeCalibration = $state(loadExportSizeCalibration())
   let renderingVideo = $state(false)
   let currentPreviewImage = $state(null) // data:image/png;base64,... from latest preview frame
@@ -151,6 +249,15 @@ export function createAppState() {
     localStorage.setItem('activityDuration', String(activityDuration))
   })
   $effect(() => {
+    if (activityMetrics)
+      localStorage.setItem('activityMetrics', JSON.stringify(activityMetrics))
+    else localStorage.removeItem('activityMetrics')
+  })
+  $effect(() => {
+    if (hasSessionCalories) localStorage.setItem('hasSessionCalories', 'true')
+    else localStorage.removeItem('hasSessionCalories')
+  })
+  $effect(() => {
     localStorage.setItem('selectedSecond', String(selectedSecond))
   })
   $effect(() => {
@@ -162,10 +269,31 @@ export function createAppState() {
     else localStorage.removeItem('outputDir')
   })
   $effect(() => {
+    if (riderWeight != null && Number.isFinite(riderWeight))
+      localStorage.setItem('riderWeight', String(riderWeight))
+    else localStorage.removeItem('riderWeight')
+  })
+  $effect(() => {
+    localStorage.setItem('riderWeightUnit', riderWeightUnit)
+  })
+  $effect(() => {
+    localStorage.setItem('units', units)
+  })
+  $effect(() => {
+    localStorage.setItem('compactUnits', String(compactUnits))
+  })
+  $effect(() => {
+    localStorage.setItem('plotWholeRide', String(plotWholeRide))
+  })
+  $effect(() => {
     localStorage.setItem('outputWidth', String(outputWidth))
   })
   $effect(() => {
     localStorage.setItem('outputHeight', String(outputHeight))
+  })
+  $effect(() => {
+    localStorage.setItem('exportFormat', exportFormat)
+    localStorage.setItem('exportFullFrame', String(exportFullFrame))
   })
   $effect(() => {
     if (pristineConfig != null)
@@ -180,6 +308,9 @@ export function createAppState() {
       'exportSizeCalibration',
       JSON.stringify(exportSizeCalibration),
     )
+  })
+  $effect(() => {
+    localStorage.setItem('renderFpsByFormat', JSON.stringify(renderFpsByFormat))
   })
 
   function templateSnapshot(value) {
@@ -221,6 +352,7 @@ export function createAppState() {
         path: probe.path,
         duration: probe.duration,
         creationTime: probe.creation_time,
+        creationTimeNote: probe.creation_time_note ?? null,
         codec: probe.codec,
         width: probe.width,
         height: probe.height,
@@ -240,10 +372,8 @@ export function createAppState() {
         : offsetForVideoStart(gpxStartTime, draft, config?.scene?.start ?? 0)
       video = { ...draft, userOffsetSec: initialOffset }
       videoUnderlayVisible = true
-      // Bump preview FPS so the overlay animation tracks the video instead
-      // of snapping every 200ms. Only when the user is at the default (5);
-      // a deliberate non-default choice is preserved.
-      if (previewFps === 5) previewFps = 15
+      // Preview FPS is fully automatic — the render-throughput tuner manages it,
+      // so there's nothing to bump here when a video underlay loads.
     } catch (e) {
       errorMessage = `Could not read video: ${e?.message ?? e}`
     }
@@ -255,7 +385,7 @@ export function createAppState() {
       filters: [
         {
           name: 'Video',
-          extensions: [
+          extensions: dialogExtensions([
             'mp4',
             'mov',
             'm4v',
@@ -264,7 +394,7 @@ export function createAppState() {
             'avi',
             '360',
             'insv',
-          ],
+          ]),
         },
       ],
       title: 'Select reference video',
@@ -340,28 +470,113 @@ export function createAppState() {
     return { bps: prev.bps * (1 - alpha) + sample * alpha, n: nextN }
   }
 
-  function recordExportSizeEstimate(actualBitsPerPixelSecond) {
+  function calibrationFormat(format) {
+    if (format === 'qtrle' || format === 'stitched') return format
+    return 'prores'
+  }
+
+  function recordExportSizeEstimate(actualBitsPerPixelSecond, format) {
     if (!(actualBitsPerPixelSecond >= MIN_VALID_BPS)) return
     if (!(actualBitsPerPixelSecond <= MAX_VALID_BPS)) return
+    const fmt = calibrationFormat(format ?? exportFormat)
     const key = loadedTemplateFilename ?? ''
     const templates = exportSizeCalibration.templates ?? {}
+    const blend = (slot) => ({
+      ...slot,
+      [fmt]: blendCalibration(slot?.[fmt], actualBitsPerPixelSecond),
+    })
     exportSizeCalibration = {
       templates: {
         ...templates,
-        [key]: blendCalibration(templates[key], actualBitsPerPixelSecond),
+        [key]: blend(templates[key]),
         // The empty-key slot doubles as the cross-template fallback used for
         // never-rendered templates.
-        ...(key === ''
-          ? {}
-          : { '': blendCalibration(templates[''], actualBitsPerPixelSecond) }),
+        ...(key === '' ? {} : { '': blend(templates['']) }),
       },
     }
   }
 
-  function currentExportSizeCalibration() {
+  // Size calibration comes only from real exports (or the quick test render)
+  // in the same codec — the qtrle/ProRes ratio varies too much with overlay
+  // content and machine to hardcode a cross-codec conversion.
+  function currentExportSizeCalibration(format = exportFormat) {
     const templates = exportSizeCalibration.templates ?? {}
     const key = loadedTemplateFilename ?? ''
-    return templates[key] ?? templates[''] ?? null
+    const fmt = calibrationFormat(format)
+    return templates[key]?.[fmt] ?? templates['']?.[fmt] ?? null
+  }
+
+  // Real renders record wall throughput per codec. `lastRenderFps` is left to
+  // the benchmark (render-only, codec-agnostic) and legacy sessions — it
+  // approximates ProRes wall speed, where hardware encode overlaps rendering.
+  function recordRenderFps(format, fps) {
+    if (!(fps > 0)) return
+    renderFpsByFormat = {
+      ...renderFpsByFormat,
+      [calibrationFormat(format)]: fps,
+    }
+  }
+
+  // Best throughput guess for `format`: its own recorded renders (real
+  // exports or the quick test render). The render-only benchmark
+  // (`lastRenderFps`) approximates ProRes wall speed, where hardware encode
+  // overlaps rendering — it says nothing about qtrle's software encode, so an
+  // unmeasured qtrle returns null and the export dialog offers a test render
+  // instead of a made-up number.
+  function renderFpsFor(format) {
+    const fmt = calibrationFormat(format)
+    const own = renderFpsByFormat[fmt]
+    if (own > 0) return own
+    // ProRes and stitched both bottleneck on frame rendering, with hardware
+    // encode (ProRes / videotoolbox H.264) overlapping — so the render-only
+    // benchmark and any measured ProRes throughput approximate both. qtrle's
+    // software encode is unrelated, so it stays null and offers a test render.
+    if (fmt === 'prores' || fmt === 'stitched') {
+      if (lastRenderFps > 0) return lastRenderFps
+      if (renderFpsByFormat.prores > 0) return renderFpsByFormat.prores
+    }
+    return null
+  }
+
+  // Which codec the quick test render is currently measuring, or null. The
+  // export dialog shows progress on the matching option card.
+  let calibratingFormat = $state(null)
+
+  // Short real export — CALIBRATION_SECONDS of timeline, render + encode to a
+  // throwaway file — measuring wall speed and encoded size for `format` on
+  // this machine. Records both so the export dialog shows real numbers.
+  async function calibrateExportEstimate(format) {
+    if (renderingVideo || calibratingFormat) return
+    // Stitched can't be test-rendered — it would need the source footage too.
+    // Its numbers come from real exports instead.
+    if (format === 'stitched') return
+    if (!config?.scene || !gpxFilename || activityDuration <= 0) return
+    calibratingFormat = calibrationFormat(format)
+    try {
+      const r = await backend.nativeCalibrateExport(
+        withAppSettings(config),
+        gpxFilename,
+        calibratingFormat,
+        CALIBRATION_SECONDS,
+        outputWidth,
+        outputHeight,
+      )
+      if (r.frames > 0 && r.elapsed_ms > 0)
+        recordRenderFps(format, (r.frames / r.elapsed_ms) * 1000)
+      const fps = config.scene.fps ?? 30
+      const bps = exportBitsPerPixelSecond(
+        r.bytes,
+        outputWidth,
+        outputHeight,
+        fps,
+        r.frames / fps,
+      )
+      if (bps) recordExportSizeEstimate(bps, format)
+    } catch (e) {
+      errorMessage = `Test render failed: ${e?.message ?? e}`
+    } finally {
+      calibratingFormat = null
+    }
   }
 
   function resolvePendingDiscard(ok) {
@@ -374,8 +589,19 @@ export function createAppState() {
   // ── Selection ─────────────────────────────────────────────────────────────
   // selectedElementId is the "primary" element (drives the properties panel);
   // selectedElementIds is the full set for shift-click multi-select + group drag.
+  // A composite is atomic: selecting any member selects the whole composite.
+
+  // The ids `id` selects as a unit — its composite's members, or just itself.
+  function selectionUnit(id) {
+    return compositeGroupOf(config?.scene?.groups, id)?.element_ids ?? [id]
+  }
 
   function selectOnly(id) {
+    const composite = id ? compositeGroupOf(config?.scene?.groups, id) : null
+    if (composite) {
+      selectGroup(composite.id)
+      return
+    }
     selectedGroupId = null
     selectedCourseMarkerId = null
     selectedElementId = id
@@ -383,21 +609,34 @@ export function createAppState() {
   }
 
   function setSelectedElements(ids) {
+    const expanded = ids
+      .flatMap(selectionUnit)
+      .filter((id, i, all) => all.indexOf(id) === i)
+    // A marquee that caught exactly one composite selects it as such.
+    const composite = compositeGroupOf(config?.scene?.groups, expanded[0])
+    if (composite && composite.element_ids.length === expanded.length) {
+      selectGroup(composite.id)
+      return
+    }
     selectedGroupId = null
     selectedCourseMarkerId = null
-    selectedElementIds = [...ids]
+    selectedElementIds = expanded
     selectedElementId = ids.length ? ids[ids.length - 1] : null
   }
 
   function toggleElementSelection(id) {
+    const unit = selectionUnit(id)
     if (selectedElementIds.includes(id)) {
-      selectedElementIds = selectedElementIds.filter((x) => x !== id)
-      if (selectedElementId === id) {
+      selectedElementIds = selectedElementIds.filter((x) => !unit.includes(x))
+      if (unit.includes(selectedElementId)) {
         selectedElementId =
           selectedElementIds[selectedElementIds.length - 1] ?? null
       }
     } else {
-      selectedElementIds = [...selectedElementIds, id]
+      selectedElementIds = [
+        ...selectedElementIds.filter((x) => !unit.includes(x)),
+        ...unit,
+      ]
       selectedElementId = id
     }
     selectedGroupId = null
@@ -471,9 +710,41 @@ export function createAppState() {
 
   // ── Config mutation helpers ───────────────────────────────────────────────
 
+  // The config as sent to the renderer: the working template plus app-level
+  // settings that live outside the template so they are never saved into or
+  // shared via it. Units slot into scene.units, which the Rust side fans out
+  // to every element left on Auto, and plot_scope does the same for plots;
+  // rider weight rides as a separate render argument (riderWeightKg).
+  function withAppSettings(cfg) {
+    return cfg
+      ? {
+          ...cfg,
+          scene: {
+            ...cfg.scene,
+            units,
+            compact_units: compactUnits,
+            plot_scope: plotWholeRide ? 'activity' : 'overlay',
+          },
+        }
+      : cfg
+  }
+
   function updateScene(updates) {
     if (!config?.scene) return
     commitConfig({ ...config, scene: { ...config.scene, ...updates } })
+  }
+
+  // Merge into the scene's start/finish gate (scene.lap_gate), creating it on
+  // first touch with the race assumed to start at the overlay window start.
+  function updateLapGate(updates) {
+    if (!config?.scene) return
+    updateScene({
+      lap_gate: {
+        start: config.scene.start ?? 0,
+        ...config.scene.lap_gate,
+        ...updates,
+      },
+    })
   }
 
   // Find an element by stable id. Returns { idx, el } or null.
@@ -494,8 +765,25 @@ export function createAppState() {
     updateElement(id, { x: Math.round(x), y: Math.round(y) })
   }
 
-  // Apply position moves ({ id, x, y }) to a config, returning the next config
-  // (same ref if nothing changed). Shared by the three drag entry points.
+  // Apply partial updates to several elements as ONE edit (one undo step).
+  // updatesById: { [id]: partialElement } — composite panel edits fan out
+  // across members this way.
+  function updateElements(updatesById) {
+    if (!config?.elements) return
+    let touched = false
+    const elements = config.elements.map((el) => {
+      const u = updatesById[el.id]
+      if (!u) return el
+      touched = true
+      return { ...el, ...normalizeElementUpdates(u) }
+    })
+    if (touched) commitConfig({ ...config, elements })
+  }
+
+  // Apply position moves to a config, returning the next config (same ref if
+  // nothing changed). Shared by the three drag entry points. A move is either
+  // { id, x, y } for free elements or { id, anchor } for anchored ones, whose
+  // position lives in the anchor offset (Rust derives x/y from the target).
   function applyMoves(base, moves) {
     if (!base?.elements || moves.length === 0) return base
     const elements = [...base.elements]
@@ -503,7 +791,9 @@ export function createAppState() {
     for (const m of moves) {
       const i = elements.findIndex((e) => e.id === m.id)
       if (i < 0) continue
-      elements[i] = { ...elements[i], x: Math.round(m.x), y: Math.round(m.y) }
+      elements[i] = m.anchor
+        ? { ...elements[i], anchor: m.anchor }
+        : { ...elements[i], x: Math.round(m.x), y: Math.round(m.y) }
       touched = true
     }
     return touched ? { ...base, elements } : base
@@ -557,6 +847,19 @@ export function createAppState() {
     const elements = [...config.elements]
     elements[found.idx] = { ...found.el, ...normalizeElementUpdates(updates) }
     config = { ...config, elements }
+  }
+
+  // Canvas-centering hook. The WYSIWYG overlay owns the measured pixel bounds
+  // and author→output scale, so it registers the concrete centering fn; the
+  // properties panel calls alignSelected() without knowing that geometry.
+  // Null whenever no editable canvas is mounted.
+  let alignHandler = null
+  function setAlignHandler(fn) {
+    alignHandler = fn
+  }
+  // Center the primary-selected element on the canvas. axis: 'h' | 'v' | 'both'.
+  function alignSelected(axis) {
+    if (selectedElementId) alignHandler?.(selectedElementId, axis)
   }
 
   // Stable, collision-free id within the config. Keeps the readable
@@ -620,24 +923,53 @@ export function createAppState() {
       const withoutLocked = Object.fromEntries(
         Object.entries(withoutBbox).filter(([k]) => k !== 'locked'),
       )
-      const base = isLocked ? { ...withoutLocked, locked: true } : withoutLocked
-      // Migrate legacy points: [{...}] → point: {...} for plot elements.
+      let current = isLocked
+        ? { ...withoutLocked, locked: true }
+        : withoutLocked
+      // Migrate legacy points: [{...}] -> point: {...} for plot elements.
       // Only the first entry is ever used; the array form was pure nesting noise.
       if (
-        base.type === 'plot' &&
-        Array.isArray(base.points) &&
-        base.points.length > 0
+        current.type === 'plot' &&
+        Array.isArray(current.points) &&
+        current.points.length > 0
       ) {
         // eslint-disable-next-line no-unused-vars
-        const { points: _pts, ...rest } = base
-        return { ...rest, point: base.point ?? base.points[0] }
+        const { points: _pts, ...rest } = current
+        current = { ...rest, point: current.point ?? current.points[0] }
       }
-      return base
+      // Migrate legacy custom:calories and custom:total_calories to built-in metrics
+      const calRenames = {
+        'custom:calories': 'calories',
+        'custom:total_calories': 'total_calories',
+      }
+      for (const key of ['value', 'unit_of']) {
+        if (calRenames[current[key]]) {
+          current = { ...current, [key]: calRenames[current[key]] }
+        }
+      }
+      if (current.color_by?.value && calRenames[current.color_by.value]) {
+        current = {
+          ...current,
+          color_by: {
+            ...current.color_by,
+            value: calRenames[current.color_by.value],
+          },
+        }
+      }
+      return current
     })
 
+    // units, compact_units and plot_scope are app-level preferences (see
+    // `units` / `compactUnits` / `plotWholeRide` state) — strip the scene
+    // fields so they never ride in saved templates.
     const sceneBase = Object.fromEntries(
       Object.entries(config.scene ?? {}).filter(
-        ([k]) => k !== 'editor' && k !== 'groups',
+        ([k]) =>
+          k !== 'editor' &&
+          k !== 'groups' &&
+          k !== 'units' &&
+          k !== 'compact_units' &&
+          k !== 'plot_scope',
       ),
     )
     return { ...config, scene: { ...sceneBase, groups }, elements }
@@ -678,26 +1010,61 @@ export function createAppState() {
     return id
   }
 
+  // Deleting an anchor target would leave its dependents dangling (Rust falls
+  // back to their stale authored x/y) — bake the resolved position into x/y
+  // and drop the anchor instead, so survivors stay where they were drawn.
+  const ANCHOR_POINT_FRACS = {
+    'top-left': [0, 0],
+    top: [0.5, 0],
+    'top-right': [1, 0],
+    left: [0, 0.5],
+    center: [0.5, 0.5],
+    right: [1, 0.5],
+    'bottom-left': [0, 1],
+    bottom: [0.5, 1],
+    'bottom-right': [1, 1],
+  }
+  function detachAnchorsToRemoved(elements, removedIds) {
+    const all = config?.elements ?? []
+    return elements.map((el) => {
+      const a = el.anchor
+      if (!a?.target || !removedIds.includes(a.target)) return el
+      const t = all.find((e) => e.id === a.target)
+      const rest = { ...el }
+      delete rest.anchor
+      if (!t || t.width == null || t.height == null) return rest
+      const [fx, fy] = ANCHOR_POINT_FRACS[a.point ?? 'center'] ?? [0.5, 0.5]
+      let x = (t.x ?? 0) + t.width * fx + (a.offset_x ?? 0)
+      let y = (t.y ?? 0) + t.height * fy + (a.offset_y ?? 0)
+      if (el.type === 'rect' || el.type === 'image') {
+        const [sfx, sfy] = ANCHOR_POINT_FRACS[a.self_point ?? 'center'] ?? [
+          0.5, 0.5,
+        ]
+        x -= (el.width ?? 0) * sfx
+        y -= (el.height ?? 0) * sfy
+      }
+      return { ...rest, x: Math.round(x), y: Math.round(y) }
+    })
+  }
+
   function removeElement(id) {
-    if (!config?.elements) return
-    const elements = config.elements.filter((e) => e.id !== id)
-    const groups = (config.scene?.groups ?? []).map((g) => ({
-      ...g,
-      element_ids: g.element_ids.filter((eid) => eid !== id),
-    }))
-    commitConfig({ ...config, elements, scene: { ...config.scene, groups } })
-    if (selectedElementId === id) selectOnly(null)
+    removeElements([id])
   }
 
   function removeElements(ids) {
     if (!config?.elements || ids.length === 0) return
-    const elements = config.elements.filter((e) => !ids.includes(e.id))
+    let elements = config.elements.filter((e) => !ids.includes(e.id))
     if (elements.length === config.elements.length) return
+    elements = detachAnchorsToRemoved(elements, ids)
 
-    const groups = (config.scene?.groups ?? []).map((g) => ({
-      ...g,
-      element_ids: g.element_ids.filter((eid) => !ids.includes(eid)),
-    }))
+    // A group this removal empties goes with it (deleting a composite
+    // removes the widget, not just its parts).
+    const groups = (config.scene?.groups ?? []).flatMap((g) => {
+      const element_ids = g.element_ids.filter((eid) => !ids.includes(eid))
+      return element_ids.length === 0 && g.element_ids.length > 0
+        ? []
+        : [{ ...g, element_ids }]
+    })
     commitConfig({ ...config, elements, scene: { ...config.scene, groups } })
 
     if (selectedElementIds.some((id) => ids.includes(id))) {
@@ -829,6 +1196,54 @@ export function createAppState() {
     commitConfig({ ...config, scene: { ...config.scene, groups } })
   }
 
+  // ── Composites ────────────────────────────────────────────────────────────
+  // A composite is a group flagged `composite: true` (see lib/composites.js).
+
+  // Insert a composite's elements and its group as one undo step, then select
+  // it. Ids are reassigned against the live config (anchors rewired), so
+  // callers can pass preset output or a clipboard copy as-is.
+  function addComposite(name, elements) {
+    if (!config?.scene || elements.length === 0) return null
+    const fresh = assignIds(elements, allElementIds())
+    const id = newGroupId()
+    const group = {
+      id,
+      name,
+      element_ids: fresh.map((e) => e.id),
+      composite: true,
+    }
+    commitConfig({
+      ...config,
+      elements: [...(config.elements ?? []), ...fresh],
+      scene: {
+        ...config.scene,
+        groups: [...(config.scene.groups ?? []), group],
+      },
+    })
+    selectGroup(id)
+    return id
+  }
+
+  // Flag a group as a composite, or "expand" one back into a plain group.
+  // Non-destructive both ways: only the flag changes, never the elements.
+  function setGroupComposite(groupId, on) {
+    if (!config?.scene?.groups) return
+    const groups = config.scene.groups.map((g) => {
+      if (g.id !== groupId) return g
+      if (on) return { ...g, composite: true }
+      const rest = { ...g }
+      delete rest.composite
+      return rest
+    })
+    commitConfig({ ...config, scene: { ...config.scene, groups } })
+  }
+
+  // Delete a group AND its elements (vs deleteGroup, which only ungroups).
+  function deleteGroupAndElements(groupId) {
+    const group = (config?.scene?.groups ?? []).find((g) => g.id === groupId)
+    if (group) removeElements(group.element_ids)
+  }
+
   function parseSelectedElement() {
     if (!selectedElementId || !config) return null
     const found = findElement(selectedElementId)
@@ -855,14 +1270,31 @@ export function createAppState() {
   }
 
   function copyElement() {
+    const group = (config?.scene?.groups ?? []).find(
+      (g) => g.id === selectedGroupId,
+    )
+    if (isComposite(group)) {
+      clipboard = {
+        composite: {
+          name: group.name,
+          elements: groupMembers(group, config.elements),
+        },
+      }
+      return
+    }
     const s = parseSelectedElement()
     if (!s) return
-    copiedElement = s.item
+    clipboard = { element: s.item }
   }
 
   function pasteElement() {
-    if (!copiedElement) return
-    const rest = { ...copiedElement }
+    if (clipboard?.composite) {
+      const { name, elements } = clipboard.composite
+      addComposite(name, cloneComposite(elements, allElementIds(), 20, 20))
+      return
+    }
+    if (!clipboard?.element) return
+    const rest = { ...clipboard.element }
     const type = rest.type
     delete rest.id
     delete rest.type
@@ -974,6 +1406,42 @@ export function createAppState() {
     showSuccess(`Created "${templateDisplayName(filename)}"`)
   }
 
+  // Generate a template from a text prompt (or edit the current one). The
+  // result loads into the editor as an unsaved draft — the user saves it
+  // normally afterward. `edit: true` sends the current template so the model
+  // modifies it in place.
+  async function generateTemplate(prompt, { edit = false } = {}) {
+    const trimmed = (prompt ?? '').trim()
+    if (!trimmed) return
+    const current =
+      edit && config ? stripDefaults(toEditorFormat(config)) : null
+    const result = await backend.generateTemplate(trimmed, current)
+    const next = migrateConfig(result)
+    // start/end are activity-specific timeline bounds, not template config —
+    // preserve the user's current window (same as loadTemplate).
+    if (next?.scene) {
+      const currentStart = config?.scene?.start ?? 0
+      const currentEnd = config?.scene?.end ?? activityDuration
+      next.scene = {
+        ...next.scene,
+        start: currentStart,
+        end: currentEnd > currentStart ? currentEnd : activityDuration,
+      }
+    }
+    if (edit && config && loadedTemplateFilename) {
+      // Undoable edit of the loaded template; leaves it modified for save.
+      commitConfig(next)
+    } else {
+      // Fresh draft — unsaved until the user names and saves it.
+      config = next
+      loadedTemplateFilename = null
+      selectOnly(null)
+      resetHistory()
+      pristineConfig = null
+    }
+    showSuccess(edit ? 'Template updated' : 'Template generated')
+  }
+
   async function fetchTemplates() {
     try {
       templates = await backend.listTemplates()
@@ -995,7 +1463,12 @@ export function createAppState() {
   async function addCustomFont() {
     const selected = await open({
       multiple: false,
-      filters: [{ name: 'Fonts', extensions: ['ttf', 'otf'] }],
+      filters: [
+        {
+          name: 'Fonts',
+          extensions: dialogExtensions(['ttf', 'otf', 'woff', 'woff2']),
+        },
+      ],
     })
     if (!selected) return null
     try {
@@ -1021,7 +1494,7 @@ export function createAppState() {
     benchmarking = true
     try {
       const result = await backend.nativeBenchmark(
-        config,
+        withAppSettings(config),
         gpxFilename,
         90,
         outputWidth,
@@ -1051,6 +1524,35 @@ export function createAppState() {
     return () => clearTimeout(timer)
   })
 
+  // Retarget the output resolution to a template's authored aspect ratio.
+  // The renderer scales templates by height and keeps whatever output shape is
+  // set globally, so a vertical template loaded into a 16:9 output renders with
+  // everything crammed to one side. When a template's aspect differs from the
+  // current output aspect, adopt the template's aspect while preserving the
+  // resolution tier (long edge stays put). Matching aspects are left alone so a
+  // user's specific resolution choice within an aspect is respected.
+  function syncOutputToTemplateAspect(scene) {
+    const w = scene?.width
+    const h = scene?.height
+    if (!w || !h) return
+    const templateAspect = w / h
+    const currentAspect = outputHeight ? outputWidth / outputHeight : 1
+    if (Math.abs(templateAspect - currentAspect) < 0.01) return
+    const longEdge = Math.max(outputWidth, outputHeight)
+    let nw
+    let nh
+    if (templateAspect >= 1) {
+      nw = longEdge
+      nh = Math.round(longEdge / templateAspect)
+    } else {
+      nh = longEdge
+      nw = Math.round(longEdge * templateAspect)
+    }
+    // Encoders require even dimensions.
+    outputWidth = nw - (nw % 2)
+    outputHeight = nh - (nh % 2)
+  }
+
   async function loadTemplate(filename) {
     const data = await backend.getTemplate(filename)
     const loaded = migrateConfig(data)
@@ -1064,6 +1566,7 @@ export function createAppState() {
         start: currentStart,
         end: currentEnd > currentStart ? currentEnd : activityDuration,
       }
+      syncOutputToTemplateAspect(loaded.scene)
     }
     config = loaded
     loadedTemplateFilename = filename
@@ -1126,6 +1629,18 @@ export function createAppState() {
     set activityDuration(v) {
       activityDuration = v
     },
+    get activityMetrics() {
+      return activityMetrics
+    },
+    set activityMetrics(v) {
+      activityMetrics = v
+    },
+    get hasSessionCalories() {
+      return hasSessionCalories
+    },
+    set hasSessionCalories(v) {
+      hasSessionCalories = !!v
+    },
     get hasActivity() {
       return !!gpxFilename && activityDuration > 0
     },
@@ -1167,6 +1682,61 @@ export function createAppState() {
     },
     pickOutputDir,
     resetOutputDir,
+    // Rider weight (local-only; feeds the W/kg metric, never saved to templates).
+    get units() {
+      return units
+    },
+    set units(v) {
+      units = v === 'imperial' ? 'imperial' : 'metric'
+    },
+    // Compact compound-unit style ("km/h" vs "kmh"); app-level, injected into
+    // scene.compact_units, never saved to templates.
+    get compactUnits() {
+      return compactUnits
+    },
+    set compactUnits(v) {
+      compactUnits = v === true || v === 'true' || v === 'compact'
+    },
+    // Keep the whole ride in plots when the timeline is trimmed; app-level,
+    // injected into scene.plot_scope, never saved to templates.
+    get plotWholeRide() {
+      return plotWholeRide
+    },
+    set plotWholeRide(v) {
+      plotWholeRide = v === true
+    },
+    // Config with app-level settings (unit system, plot scope) injected — what every
+    // render/preview call sends; template saves keep using `config`.
+    get renderConfig() {
+      return withAppSettings(config)
+    },
+    get riderWeight() {
+      return riderWeight
+    },
+    set riderWeight(v) {
+      riderWeight =
+        v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
+    },
+    get riderWeightUnit() {
+      return riderWeightUnit
+    },
+    set riderWeightUnit(v) {
+      riderWeightUnit = v === 'lb' ? 'lb' : 'kg'
+    },
+    // Weight resolved to kilograms for the renderer, or null when unset.
+    get riderWeightKg() {
+      return resolvedRiderWeightKg()
+    },
+    // True when the template renders W/kg anywhere — where the weight prompts
+    // belong, whether or not a weight is currently set.
+    get usesRiderWeight() {
+      return templateUsesRiderWeight()
+    },
+    // True when the template renders W/kg but no weight is set — every such
+    // readout comes out 0.0 until the user enters one, so callers prompt.
+    get needsRiderWeight() {
+      return resolvedRiderWeightKg() == null && templateUsesRiderWeight()
+    },
     get outputWidth() {
       return outputWidth
     },
@@ -1178,6 +1748,18 @@ export function createAppState() {
     },
     set outputHeight(v) {
       outputHeight = v
+    },
+    get exportFormat() {
+      return exportFormat
+    },
+    set exportFormat(v) {
+      exportFormat = v
+    },
+    get exportFullFrame() {
+      return exportFullFrame
+    },
+    set exportFullFrame(v) {
+      exportFullFrame = v
     },
     get previewFps() {
       return previewFps
@@ -1251,6 +1833,9 @@ export function createAppState() {
     removeElementFromGroups,
     removeFromGroupAndReorder,
     addElementToGroup,
+    addComposite,
+    setGroupComposite,
+    deleteGroupAndElements,
     get canUndo() {
       return history.length > 0 || !!editBatch?.before
     },
@@ -1276,18 +1861,23 @@ export function createAppState() {
       errorMessage = null
     },
     updateScene,
+    updateLapGate,
     updateElement,
     updateElementPos,
+    updateElements,
     updateElementPositions,
     moveElementPositionsLive,
     commitElementPositions,
     updateElementLive,
     commitElementUpdate,
+    setAlignHandler,
+    alignSelected,
     addElement,
     removeElement,
     deleteSelectedElement,
-    get copiedElement() {
-      return copiedElement
+    // Truthy when there is something to paste (an element or a composite).
+    get clipboard() {
+      return clipboard
     },
     copyElement,
     pasteElement,
@@ -1297,10 +1887,14 @@ export function createAppState() {
     set lastRenderFps(v) {
       lastRenderFps = v
     },
-    get exportSizeCalibration() {
-      return currentExportSizeCalibration()
-    },
+    exportSizeCalibrationFor: currentExportSizeCalibration,
     recordExportSizeEstimate,
+    recordRenderFps,
+    renderFpsFor,
+    get calibratingFormat() {
+      return calibratingFormat
+    },
+    calibrateExportEstimate,
     get benchmarking() {
       return benchmarking
     },
@@ -1311,6 +1905,7 @@ export function createAppState() {
     saveTemplate,
     saveTemplateAs,
     newTemplate,
+    generateTemplate,
     revertTemplate,
   }
 }
