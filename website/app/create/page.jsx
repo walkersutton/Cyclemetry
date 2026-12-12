@@ -7,6 +7,13 @@ export const metadata = {
   alternates: { canonical: "/create/" },
 };
 
+// The phone layout runs edge to edge and pads itself off the notch and home bar;
+// the keyboard shrinks it instead of covering the dock.
+export const viewport = {
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+};
+
 export default function CreatePage() {
   return <CreateClient />;
 }

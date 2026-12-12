@@ -48,7 +48,8 @@ const navbar = (
 export default async function RootLayout({ children }) {
   return (
     <html lang="en" dir="ltr" suppressHydrationWarning>
-      <Head>
+      {/* Dark-only site: without this, phones in light mode get a white status bar. */}
+      <Head backgroundColor={{ dark: '#09090b', light: '#09090b' }}>
         <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=2" />
         <link rel="icon" href="/favicon.ico?v=2" />
         <link rel="shortcut icon" href="/favicon.ico?v=2" />
