@@ -197,6 +197,7 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {PointLabelConfig} [point_label]
  * @property {number} [rotation]
  * @property {'distance'} [x_axis] Horizontal axis basis for non-course plots; absent = evenly spaced by time.
+ * @property {'activity'|'overlay'} [scope] Draw the whole activity or only the trimmed overlay window; absent = follow the timeline's "Plots show" choice.
  */
 
 // Mirrors DEFAULT_GRADIENT_BANDS in src-tauri/src/render/template.rs: descent,

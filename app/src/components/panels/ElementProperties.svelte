@@ -42,6 +42,7 @@
     LAP_METRICS as ALL_LAP_METRICS,
     isLapMetric,
   } from '../../lib/elementTypes.js'
+  import { SCOPES, scopeLabel } from '../../lib/scopes.js'
   import { formatTime } from '../../lib/utils.js'
   import {
     metricRangeIssues,
@@ -61,7 +62,7 @@
 
   function fontOpts(includeSceneDefault) {
     return [
-      ...(includeSceneDefault ? [{ value: '', label: 'Scene default' }] : []),
+      ...(includeSceneDefault ? [{ value: '', label: 'Style default' }] : []),
       ...app.fonts.map((font) => ({
         value: font.value,
         label: font.label,
@@ -108,10 +109,14 @@
   }
   const ALL_SUMMARY_METRICS = Object.keys(SUMMARY_BASE)
   const isSummaryMetric = (m) => m in SUMMARY_BASE
-  const SUMMARY_SCOPES = [
-    { value: 'activity', label: 'Whole activity' },
-    { value: 'overlay', label: 'Overlay window' },
-  ]
+  // Plots follow the timeline's "Plots show" choice unless overridden.
+  let plotScopes = $derived([
+    {
+      value: '',
+      label: `Auto (${scopeLabel(app.plotWholeRide ? 'activity' : 'overlay')})`,
+    },
+    ...SCOPES,
+  ])
 
   // Running (cumulative-to-current-point) metrics: counters that accumulate
   // from the ride start up to the current frame, so they tick up as the render
@@ -1566,7 +1571,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
           <Input
             type="number"
             value={numVal(item, 'font_size')}
-            placeholder="Scene default"
+            placeholder="Style default"
             oninput={(e) => update('font_size', e.target.value)}
           />
         </label>
@@ -1655,7 +1660,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
             <span class="text-xs text-zinc-500">Scope</span>
             <Select
               value={item.summary_scope ?? 'activity'}
-              options={SUMMARY_SCOPES}
+              options={SCOPES}
               onchange={(v) => update('summary_scope', v)}
             />
           </label>
@@ -1999,7 +2004,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
           <Input
             type="number"
             value={numVal(item, 'font_size')}
-            placeholder="Scene default"
+            placeholder="Style default"
             oninput={(e) => update('font_size', e.target.value)}
           />
         </label>
@@ -2072,6 +2077,16 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
           }))}
           onchange={(v) => update('value', v)}
         />
+        {#if showAdvanced}
+          <label class="space-y-1 block">
+            <span class="text-xs text-zinc-500">Plot shows</span>
+            <Select
+              value={item.scope ?? ''}
+              options={plotScopes}
+              onchange={(v) => update('scope', v || undefined)}
+            />
+          </label>
+        {/if}
       </section>
 
       <section class="mb-4 space-y-2">
