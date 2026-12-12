@@ -15,6 +15,7 @@
   import RenderStatusChip from './components/overlays/RenderStatusChip.svelte'
   import ErrorToast from './components/overlays/ErrorToast.svelte'
   import UpdateBanner from './components/overlays/UpdateBanner.svelte'
+  import { runTextCommand } from './lib/textUndo.js'
   import Settings from './components/overlays/Settings.svelte'
   import AboutModal from './components/overlays/AboutModal.svelte'
   import TemplatePickerModal from './components/overlays/TemplatePickerModal.svelte'
@@ -308,12 +309,19 @@
       return
     }
 
-    // Undo (⌘/Ctrl+Z). Skip when typing in a field so native text undo works.
+    // Undo (⌘/Ctrl+Z). In a text field it undoes typing: Ctrl+Z does that
+    // natively, ⌘Z needs our help (see textUndo.js). Number inputs handle the
+    // shortcut themselves and have already claimed the event by now.
     if (
       (e.metaKey || e.ctrlKey) &&
       !e.shiftKey &&
       (e.key === 'z' || e.key === 'Z')
     ) {
+      if (e.defaultPrevented) return
+      if (e.metaKey && runTextCommand('undo')) {
+        e.preventDefault()
+        return
+      }
       if (inField || blocked || !app.canUndo) return
       e.preventDefault()
       app.undo()
@@ -327,6 +335,11 @@
         e.key === 'y' ||
         e.key === 'Y')
     ) {
+      if (e.defaultPrevented) return
+      if (e.metaKey && runTextCommand('redo')) {
+        e.preventDefault()
+        return
+      }
       if (inField || blocked || !app.canRedo) return
       e.preventDefault()
       app.redo()
@@ -397,10 +410,10 @@
           openAbout()
         }),
         listen('menu_undo', () => {
-          if (app.canUndo) app.undo()
+          if (!runTextCommand('undo') && app.canUndo) app.undo()
         }),
         listen('menu_redo', () => {
-          if (app.canRedo) app.redo()
+          if (!runTextCommand('redo') && app.canRedo) app.redo()
         }),
         listen('menu_copy', () => {
           if (app.selectedElementId) app.copyElement()
