@@ -793,6 +793,7 @@ impl MeterConfig {
         let gap = self.gap.unwrap_or(0.0).max(0.0);
         let lit = (frac * n as f32).round() as u32;
         let grad = self.gradient.as_ref().filter(|g| !g.is_empty());
+        let star = self.segment_shape.as_deref() == Some("star");
         for i in 0..n {
             let color = if i < lit {
                 let fill_op = self.fill_opacity.or(self.opacity);
@@ -814,7 +815,9 @@ impl MeterConfig {
             if let Some(c) = color {
                 paint.set_color(c);
                 let rect = self.segment_rect(i, n, gap);
-                if radius > 0.0 {
+                if star {
+                    canvas.draw_path(&star_path(rect), paint);
+                } else if radius > 0.0 {
                     canvas.draw_rrect(RRect::new_rect_xy(rect, radius, radius), paint);
                 } else {
                     canvas.draw_rect(rect, paint);
@@ -822,6 +825,31 @@ impl MeterConfig {
             }
         }
     }
+}
+
+/// A five-point star inscribed in `rect`, centered, point up. The outer
+/// radius fills the shorter side; the inner radius gives classic proportions.
+fn star_path(rect: Rect) -> skia_safe::Path {
+    let cx = rect.center_x();
+    let cy = rect.center_y();
+    let outer = rect.width().min(rect.height()) / 2.0;
+    let inner = outer * 0.42;
+    // A star's height spans outer + outer*cos(36°); nudge it down so it sits
+    // optically centered in the slot rather than top-heavy.
+    let cy = cy + outer * (1.0 - (36f32).to_radians().cos()) / 2.0;
+    let mut pb = skia_safe::PathBuilder::new();
+    for k in 0..10 {
+        let r = if k % 2 == 0 { outer } else { inner };
+        let a = (-90.0 + 36.0 * k as f32).to_radians();
+        let p = skia_safe::Point::new(cx + r * a.cos(), cy + r * a.sin());
+        if k == 0 {
+            pb.move_to(p);
+        } else {
+            pb.line_to(p);
+        }
+    }
+    pb.close();
+    pb.snapshot()
 }
 
 impl OverlayElement for MeterConfig {
@@ -2306,6 +2334,53 @@ mod tests {
             other => panic!("expected a value element, got {other:?}"),
         };
         assert_eq!(super::format_value(2.0, cfg, false), "2.00 G");
+    }
+
+    /// `segment_shape: "star"` draws each segment as a star inside its slot:
+    /// the slot's center is painted but its corners stay clear, where the
+    /// default rect segments fill the whole slot.
+    #[test]
+    fn star_segments_fill_star_not_slot() {
+        use crate::activity::Activity;
+        use std::collections::BTreeMap;
+
+        let n = 10;
+        let mut activity = Activity::synthetic(n);
+        activity.custom = BTreeMap::from([("level".to_string(), vec![1.0; n])]);
+        activity.valid_attributes.push("custom:level".to_string());
+
+        let render = |shape: Option<&str>| {
+            let mut meter = serde_json::json!({
+                "type": "meter", "id": "m", "value": "custom:level",
+                "x": 0, "y": 0, "width": 300, "height": 100,
+                "min": 0, "max": 1, "direction": "right",
+                "segments": 3, "gap": 0, "color": "#ffffff"
+            });
+            if let Some(shape) = shape {
+                meter["segment_shape"] = serde_json::json!(shape);
+            }
+            let raw = serde_json::json!({
+                "scene": { "width": 300, "height": 100 },
+                "elements": [meter]
+            });
+            let t = Template::from_value(raw).unwrap();
+            let cache = super::SceneCache::build(&activity, &t, "", &[]).unwrap();
+            super::render_frame(0, &cache, &activity, &t, None, None)
+        };
+        let alpha = |px: &[u8], x: usize, y: usize| px[(y * 300 + x) * 4 + 3];
+
+        let stars = render(Some("star"));
+        let bars = render(None);
+        for slot in 0..3 {
+            let (cx, left) = (slot * 100 + 50, slot * 100);
+            assert_eq!(alpha(&stars, cx, 55), 255, "star {slot} center unpainted");
+            assert_eq!(alpha(&stars, left + 3, 3), 0, "star {slot} corner painted");
+            assert_eq!(
+                alpha(&bars, left + 3, 3),
+                255,
+                "bar {slot} corner unpainted"
+            );
+        }
     }
 
     /// End-to-end `color_by`: banded elevation fill, banded line plot, and a

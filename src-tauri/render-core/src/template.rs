@@ -753,6 +753,10 @@ pub struct MeterConfig {
     pub segments: Option<u32>,
     /// Gap in px between segments (only used when `segments` is set).
     pub gap: Option<f32>,
+    /// Shape of each segment (only used when `segments` is set): "rect"
+    /// (default) or "star" — a five-point star centered in its slot, so a
+    /// row of segments reads as a star rating that lights up with the value.
+    pub segment_shape: Option<String>,
     /// Clockwise rotation in degrees around the element center. Default 0.
     pub rotation: Option<f32>,
     /// When set, draws a border around the entire meter bounding box.

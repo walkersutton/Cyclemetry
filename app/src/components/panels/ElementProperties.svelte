@@ -317,6 +317,10 @@
     { value: 'right', label: 'Fill rightward' },
     { value: 'left', label: 'Fill leftward' },
   ]
+  const METER_SEGMENT_SHAPES = [
+    { value: 'rect', label: 'Bars' },
+    { value: 'star', label: 'Stars' },
+  ]
   // Metrics that can drive plot band colors (must have per-frame plot data).
   const ALL_COLOR_BY_METRICS = [
     'gradient',
@@ -2731,6 +2735,16 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
               </label>
             {/if}
           </div>
+          {#if (item.segments ?? 0) >= 1}
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Segment shape</span>
+              <Select
+                value={item.segment_shape ?? 'rect'}
+                options={METER_SEGMENT_SHAPES}
+                onchange={(v) => update('segment_shape', v === 'rect' ? undefined : v)}
+              />
+            </label>
+          {/if}
           <label class="space-y-1 block">
             <span class="text-xs text-zinc-500">Corner radius (px)</span>
             <Input

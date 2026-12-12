@@ -265,6 +265,7 @@ export function defaultColorBands(metric) {
  * @property {number} [radius]
  * @property {number} [segments]
  * @property {number} [gap]
+ * @property {'rect'|'star'} [segment_shape]
  * @property {number} [rotation]
  * @property {string} [border_color]
  * @property {number} [border_width]
