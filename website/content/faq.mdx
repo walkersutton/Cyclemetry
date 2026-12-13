@@ -1,6 +1,6 @@
 ---
 title: FAQ — Frequently Asked Questions
-description: Common questions about Cyclemetry — GPX compatibility, supported platforms, video formats, and how telemetry overlays work.
+description: Common questions about Cyclemetry — GPX, FIT, and TCX ride files, supported platforms, export formats, and how telemetry overlays work.
 ---
 
 import { Callout } from 'nextra/components'
@@ -11,11 +11,11 @@ import { Callout } from 'nextra/components'
 
 ### What is Cyclemetry?
 
-Cyclemetry is a desktop application for creating cycling telemetry video overlays. You provide a GPX file from your ride and a video recorded during that ride, and Cyclemetry syncs them together — rendering a new video with your speed, power, heart rate, cadence, elevation, gradient, and a live route map overlaid on the footage.
+Cyclemetry is a desktop application for creating cycling telemetry video overlays. You provide a ride file (GPX, FIT, or TCX) and a video recorded during that ride, and Cyclemetry syncs them together — rendering a new video with your speed, power, heart rate, cadence, elevation, gradient, and a live route map overlaid on the footage.
 
 ### Can I use it without installing anything?
 
-Yes. [Try it in your browser](/create/): drop in a GPX, FIT, or TCX file and an optional photo or clip of up to 60 seconds, then export an mp4 or a PNG. Everything runs on your device and nothing is uploaded. You can also import rides from Intervals.icu with your API key, which is saved in your browser and only sent to intervals.icu. It has one portrait template for now, made for Stories and Reels. For longer videos, other templates, 4K, or ProRes output, use the desktop app.
+Yes. [Try it in your browser](/create/): drop in a GPX, FIT, or TCX file and an optional photo or clip of up to 60 seconds, then export an mp4 or a PNG. Everything runs on your device and nothing is uploaded. You can also import rides from Intervals.icu with your API key, which is saved in your browser and only sent to intervals.icu. It has five portrait templates made for Stories and Reels, and exports at up to 1440 pixels wide. For longer videos, landscape templates, your own designs, 4K, or ProRes output, use the desktop app.
 
 ### Is Cyclemetry free?
 
@@ -33,33 +33,39 @@ Cyclemetry checks for updates automatically when it launches and shows a banner 
 
 ---
 
-## GPX & Data
+## Ride Files & Data
 
-### What GPX data does Cyclemetry use?
+### What ride files does Cyclemetry read?
 
-Cyclemetry reads standard GPX trackpoint (`<trkpt>`) and waypoint (`<wpt>`) elements. It uses the following fields when available:
+GPX, FIT, and TCX. FIT is the native format of Garmin, Wahoo, Hammerhead, and most other bike computers. GPX and TCX are the usual export formats from Strava, Garmin Connect, and route apps. The desktop app and the browser version can also import rides straight from Intervals.icu with your API key.
+
+### What data does Cyclemetry use?
+
+From GPX it reads trackpoint (`<trkpt>`) and waypoint (`<wpt>`) elements, from TCX the trackpoints, and from FIT the record messages. It uses these fields when available:
 
 - `lat` / `lon` — position (required)
 - `<time>` — timestamp (required for sync)
 - `<ele>` — elevation
-- `<extensions>` — power, heart rate, cadence, temperature, and gear data (Garmin/Wahoo/Shimano extensions)
+- Power, heart rate, cadence, temperature, and gear data (GPX/TCX `<extensions>` from Garmin, Wahoo, and Shimano, or FIT record fields)
+- Any other numeric channel your device records, such as lean angle or FIT developer fields, which shows up as a custom metric
 
-### Where do I export a GPX file from?
+### Where do I get a ride file?
 
-Most cycling computers and apps can export GPX files:
+Most cycling computers and apps let you download one:
 
-- **Garmin Connect** — Activity → Export → GPX
-- **Strava** — Activity → ... → Export GPX
+- **Garmin Connect** — Activity → gear menu → Export Original (FIT), Export to GPX, or Export to TCX
+- **Strava** — Activity → ... → Export GPX or Export Original
 - **Wahoo** — Workouts → select ride → Export
 - **RideWithGPS**, **Komoot**, etc. — all support GPX export
+- **Intervals.icu** — import directly in Cyclemetry with your API key, no file needed
 
-### My GPX doesn't have power/HR/cadence data — will it still work?
+### My file doesn't have power/HR/cadence data — will it still work?
 
-Yes. Those fields are optional. Cyclemetry will show whatever data is present in your GPX. If power is missing, the power element simply won't display.
+Yes. Those fields are optional. Cyclemetry will show whatever data is present in your file. If power is missing, the power element simply won't display.
 
 ### My timestamps don't line up with my video — what do I do?
 
-Use the **time offset** control in Cyclemetry to shift the GPX data forward or backward relative to the video. A few seconds of drift is common if you started recording at different times.
+Cyclemetry lines the video up with your ride using the recording time stored in the video file. If the camera clock was off, drag the video band on the timeline to nudge it forward or backward. A few seconds of drift is common.
 
 ---
 
@@ -69,9 +75,12 @@ Use the **time offset** control in Cyclemetry to shift the GPX data forward or b
 
 Input: any video file that FFmpeg can decode (H.264, H.265, ProRes, GoPro HEVC, etc.).
 
-Output:
-- **macOS** — Apple ProRes 4444 via VideoToolbox (lossless, large files, ideal for editing)
-- **Windows** — ProRes via software encoding (slower but correct output)
+Output from the desktop app, on macOS, Windows, and Linux:
+- **ProRes 4444** (`.mov`, transparent) — visually lossless overlay to drop into your editor. Hardware-accelerated on macOS, software-encoded on Windows and Linux.
+- **QuickTime Animation** (`.mov`, transparent) — lossless overlay for editors that can't decode ProRes, such as Premiere Elements on Windows.
+- **Overlay on footage** (H.264 `.mp4`) — Cyclemetry burns the overlay onto your ride video, so the result is ready to upload with no editor needed.
+
+The browser version exports an `.mp4` or a PNG.
 
 ### Ubuntu says "Apple ProRes decoder" codecs are required. How do I preview the output?
 
@@ -89,7 +98,7 @@ Rendering is CPU/GPU-intensive. A 30-minute ride video at 1080p typically takes 
 
 ### Can I use Cyclemetry with GoPro footage?
 
-Yes. GoPro footage is standard H.264/H.265 and works fine as input. Note that GoPro cameras have their own telemetry format (GPMF) which is separate from GPX — you'll need a GPX file from your cycling computer, not the GoPro's internal data, to use with Cyclemetry.
+Yes. GoPro footage is standard H.264/H.265 and works fine as input. Note that GoPro cameras have their own telemetry format (GPMF) which is separate from GPX — you'll need a GPX, FIT, or TCX file from your cycling computer or ride app, not the GoPro's internal data, to use with Cyclemetry.
 
 ---
 
@@ -97,11 +106,11 @@ Yes. GoPro footage is standard H.264/H.265 and works fine as input. Note that Go
 
 ### How does Cyclemetry compare to Garmin VIRB Edit?
 
-Garmin VIRB Edit is tied to the Garmin ecosystem and is no longer actively developed. Cyclemetry works with any GPX file from any device, is free, and is actively maintained. See the full [comparison](/comparison).
+Garmin VIRB Edit is tied to the Garmin ecosystem and is no longer actively developed. Cyclemetry works with GPX, FIT, and TCX files from any device, is free, and is actively maintained. See the full [comparison](/comparison).
 
 ### How does it compare to GoPro Telemetry Extractor?
 
-GoPro Telemetry Extractor is locked to GoPro's proprietary GPMF format and costs $150–$300. Cyclemetry is free, uses the universal GPX standard, and works with any cycling computer. See the full [comparison](/comparison).
+GoPro Telemetry Extractor, now sold as Telemetry Extractor for $349 one-time, exports camera telemetry to spreadsheets, maps, and After Effects. It's a data tool rather than an overlay editor. Cyclemetry is free, reads ride files from any cycling computer, and renders the overlay for you. See the full [comparison](/comparison).
 
 ---
 

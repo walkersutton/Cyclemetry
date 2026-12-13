@@ -13,10 +13,11 @@ export const metadata = {
     default: 'Cyclemetry — Cycling Telemetry Video Overlays',
   },
   description:
-    'Create stunning cycling telemetry video overlays from GPX data. Visualize speed, power, heart rate, elevation, cadence, and more.',
+    'Free, open-source app for cycling telemetry video overlays. Turn a GPX, FIT, or TCX ride file into speed, power, heart rate, elevation, cadence, and route map overlays synced to your footage.',
   keywords: [
     'cycling telemetry overlay',
     'GPX video overlay',
+    'FIT file video overlay',
     'cycling video data overlay',
     'Garmin VIRB alternative',
     'GoPro telemetry extractor alternative',
