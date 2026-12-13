@@ -67,7 +67,7 @@ jobs:
           unzip -o ffmpeg-arm64.zip -d ffmpeg-arm64
 
           curl -L --fail -o ffmpeg-x86_64.zip \
-            https://evermeet.cx/ffmpeg/getrelease/zip
+            https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip
           unzip -o ffmpeg-x86_64.zip -d ffmpeg-x86_64
 
           ARM64_FFMPEG=$(find ffmpeg-arm64 -type f -name ffmpeg | head -1)
