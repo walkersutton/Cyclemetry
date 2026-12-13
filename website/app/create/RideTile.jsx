@@ -5,22 +5,24 @@ import IntervalsImport from './IntervalsImport'
 import { loadConnection } from './lib/intervals'
 
 /**
- * The one place a ride comes in. Tapping it asks where from: a file on this
- * device or Intervals.icu. Dropping a file on it skips the question.
+ * The one place a ride comes in. Both sources, a file on this device and
+ * Intervals.icu, are always one press away; dropping a file works too. Until a
+ * ride is loaded the file button is the page's primary action, or Connect while
+ * the Intervals.icu form is open.
  *
- * On phones this sits in a drawer the dock has already opened, so the header goes
- * and the two sources are always showing (CSS does both).
+ * On phones this sits in a drawer, where the Intervals.icu panel replaces the
+ * two sources instead of opening under them (CSS does that).
  */
 export default function RideTile({ file, onPick, disabled, openRef, sheetOpen }) {
   const inputRef = useRef(null)
-  const [view, setView] = useState(null) // null (closed) | 'source' | 'intervals'
+  const [view, setView] = useState(null) // null | 'intervals'
   const [connection, setConnection] = useState(null)
   const [dragging, setDragging] = useState(false)
 
   // localStorage only exists in the browser, so read it after hydration.
   useEffect(() => setConnection(loadConnection()), [])
 
-  // The drawer always opens on the question, not wherever it was left.
+  // The drawer always opens on the two sources, not wherever it was left.
   useEffect(() => {
     if (sheetOpen) setView(null)
   }, [sheetOpen])
@@ -51,55 +53,61 @@ export default function RideTile({ file, onPick, disabled, openRef, sheetOpen })
         if (dropped && !disabled) pick(dropped)
       }}
     >
-      <button
-        type="button"
-        className="tile-hit"
-        disabled={disabled}
-        aria-expanded={view != null}
-        onClick={() => setView(view ? null : 'source')}
-      >
-        <span className="tile-text">
-          <span className="tile-label">{file ?? 'No activity yet'}</span>
-          <span className="tile-hint">
-            {file ? (
-              <>
-                <span className="phone-only">Tap to replace</span>
-                <span className="wide-only">Click or drop a file to replace</span>
-              </>
-            ) : (
-              'From a file or Intervals.icu'
-            )}
+      {file && (
+        <div className="tile-now wide-only">
+          <svg className="tile-check" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="m3.5 8.5 3 3 6-7" />
+          </svg>
+          <span className="tile-label" title={file}>
+            {file}
           </span>
-        </span>
-        <span className="tile-cta">{view ? 'Close' : file ? 'Change' : 'Choose'}</span>
-      </button>
+        </div>
+      )}
 
-      {view !== 'intervals' && (
-        <div className={`icu-list${view === null ? ' sources-closed' : ''}`}>
-          <button
-            type="button"
-            className="icu-ride source"
-            disabled={disabled}
-            onClick={() => inputRef.current?.click()}
-          >
-            <span className="tile-label">Choose a file</span>
-            <span className="tile-hint">GPX, FIT, or TCX from Garmin, Wahoo, Strava</span>
-          </button>
-          <button
-            type="button"
-            className="icu-ride source"
-            disabled={disabled}
-            onClick={() => setView('intervals')}
-          >
+      <div
+        className={`sources${file ? ' sources-loaded' : ''}${view === 'intervals' ? ' sources-away' : ''}`}
+      >
+        <button
+          type="button"
+          className={`source${file || view ? '' : ' source-main'}`}
+          disabled={disabled}
+          onClick={() => inputRef.current?.click()}
+        >
+          <svg className="source-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 16V4m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+          </svg>
+          <span className="tile-text">
+            <span className="tile-label">
+              {file ? (
+                <>
+                  <span className="phone-only">Choose a file</span>
+                  <span className="wide-only">New file</span>
+                </>
+              ) : (
+                'Choose a file'
+              )}
+            </span>
+            <span className="tile-hint">GPX, FIT, or TCX</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`source${view === 'intervals' ? ' source-open' : ''}`}
+          disabled={disabled}
+          aria-expanded={view === 'intervals'}
+          onClick={() => setView(view === 'intervals' ? null : 'intervals')}
+        >
+          <img className="source-icon" src="/intervals-icu.svg" alt="" />
+          <span className="tile-text">
             <span className="tile-label">Intervals.icu</span>
             <span className="tile-hint">
               {connection
                 ? `Connected${connection.athlete ? ` as ${connection.athlete}` : ''}`
-                : 'Import a recent activity with your API key'}
+                : 'Import a recent activity'}
             </span>
-          </button>
-        </div>
-      )}
+          </span>
+        </button>
+      </div>
 
       {view === 'intervals' && (
         <button type="button" className="sheet-back phone-only" onClick={() => setView(null)}>
@@ -111,6 +119,7 @@ export default function RideTile({ file, onPick, disabled, openRef, sheetOpen })
           connection={connection}
           onConnection={setConnection}
           onPick={pick}
+          primary={!file}
           disabled={disabled}
         />
       )}

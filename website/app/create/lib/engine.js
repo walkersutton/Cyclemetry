@@ -59,8 +59,8 @@ export function initSession(mod, templateText, gpxPath, outW, outH) {
 
 /**
  * Render one overlay frame into `imageData` (which must match the session's
- * dimensions). The pipeline emits premultiplied BGRA — what FFmpeg wants on
- * desktop — while putImageData wants straight-alpha RGBA, so undo both here.
+ * dimensions). cm_render already hands back RGBA, but with premultiplied alpha,
+ * while putImageData wants straight alpha, so undo that here.
  */
 export function renderOverlayFrame(mod, frameIdx, imageData) {
   const w = mod._cm_width()
@@ -73,13 +73,13 @@ export function renderOverlayFrame(mod, frameIdx, imageData) {
   for (let i = 0; i < dst.length; i += 4) {
     const a = src[i + 3]
     if (a === 0 || a === 255) {
-      dst[i] = src[i + 2]
+      dst[i] = src[i]
       dst[i + 1] = src[i + 1]
-      dst[i + 2] = src[i]
+      dst[i + 2] = src[i + 2]
     } else {
-      dst[i] = Math.min(255, (src[i + 2] * 255) / a)
+      dst[i] = Math.min(255, (src[i] * 255) / a)
       dst[i + 1] = Math.min(255, (src[i + 1] * 255) / a)
-      dst[i + 2] = Math.min(255, (src[i] * 255) / a)
+      dst[i + 2] = Math.min(255, (src[i + 2] * 255) / a)
     }
     dst[i + 3] = a
   }
@@ -89,12 +89,14 @@ export function renderOverlayFrame(mod, frameIdx, imageData) {
 /**
  * Time the overlay to a background clip: the template's scene sweeps the whole
  * ride in `target_duration` seconds, so setting it to the clip length makes the
- * two line up without asking the user to trim anything.
+ * two line up without asking the user to trim anything. `fps` overrides the
+ * template's own frame rate.
  */
-export function retimeTemplate(templateText, durationSeconds) {
+export function retimeTemplate(templateText, durationSeconds, fps) {
   const template = JSON.parse(templateText)
   if (durationSeconds) {
     template.scene = { ...template.scene, target_duration: durationSeconds }
   }
+  if (fps) template.scene = { ...template.scene, fps }
   return JSON.stringify(template)
 }

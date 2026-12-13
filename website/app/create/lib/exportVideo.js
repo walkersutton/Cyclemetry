@@ -1,6 +1,6 @@
-// Client-side mp4 export: overlay frames from wasm, background frames from the
+// Client-side video export: overlay frames from wasm, background frames from the
 // uploaded clip, composited on a canvas and encoded with WebCodecs (muxed by
-// mediabunny). Audio from the clip is copied across untouched when the mp4
+// mediabunny). Audio from the clip is copied across untouched when the output
 // container accepts its codec, and re-encoded when it doesn't.
 
 import { renderOverlayFrame } from './engine'
@@ -8,6 +8,31 @@ import { compositeFrame } from './background'
 import { overlayFrameAt } from './timeline'
 
 export class ExportCanceled extends Error {}
+
+/** Containers on offer, each with its codecs in order of preference. */
+export const VIDEO_FORMATS = {
+  mp4: {
+    label: 'MP4',
+    hint: 'Best for Instagram, TikTok, and phones.',
+    mime: 'video/mp4',
+    codecs: ['avc', 'hevc', 'vp9', 'av1'],
+    create: (mb) => new mb.Mp4OutputFormat(),
+  },
+  mov: {
+    label: 'MOV',
+    hint: 'For Final Cut and iMovie. Same quality as MP4.',
+    mime: 'video/quicktime',
+    codecs: ['avc', 'hevc'],
+    create: (mb) => new mb.MovOutputFormat(),
+  },
+  webm: {
+    label: 'WebM',
+    hint: 'For websites. Many social apps reject it.',
+    mime: 'video/webm',
+    codecs: ['vp9', 'av1', 'vp8'],
+    create: (mb) => new mb.WebMOutputFormat(),
+  },
+}
 
 async function addAudioTrack(output, format, background, endTime) {
   const audioTrack = await background?.input?.getPrimaryAudioTrack?.()
@@ -52,11 +77,13 @@ async function addAudioTrack(output, format, background, endTime) {
 }
 
 /**
- * Render the whole clip and return it as an mp4 Blob. `onProgress` is called
+ * Render the whole clip and return it as a Blob in `format`, a key of
+ * VIDEO_FORMATS. `onProgress` is called
  * with 0…1; `shouldCancel` is polled once per frame.
  */
-export async function exportMp4({
+export async function exportVideo({
   mod,
+  format: formatId,
   timeline,
   background,
   onProgress = () => {},
@@ -65,11 +92,16 @@ export async function exportMp4({
   const { width, height, fps, totalFrames } = timeline
   const mb = await import('mediabunny')
 
-  const codec = await mb.getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], {
+  const container = VIDEO_FORMATS[formatId]
+  const codec = await mb.getFirstEncodableVideoCodec(container.codecs, {
     width,
     height,
   })
-  if (!codec) throw new Error('this browser has no video encoder available')
+  if (!codec) {
+    throw new Error(
+      `this browser can't make a ${container.label} at ${width} × ${height} — try another size or format`,
+    )
+  }
 
   const canvas = new OffscreenCanvas(width, height)
   const ctx = canvas.getContext('2d')
@@ -77,7 +109,7 @@ export async function exportMp4({
   const overlayCtx = overlayCanvas.getContext('2d')
   const overlayPixels = new ImageData(width, height)
 
-  const format = new mb.Mp4OutputFormat()
+  const format = container.create(mb)
   const output = new mb.Output({ format, target: new mb.BufferTarget() })
   const videoSource = new mb.CanvasSource(canvas, {
     codec,
@@ -139,9 +171,10 @@ export async function exportMp4({
   } finally {
     current?.close()
     upcoming?.close()
+    await samples?.return() // lets go of frames decoded ahead of the last one used
   }
 
   videoSource.close()
   await output.finalize()
-  return new Blob([output.target.buffer], { type: 'video/mp4' })
+  return new Blob([output.target.buffer], { type: container.mime })
 }
