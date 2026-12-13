@@ -18,9 +18,9 @@ import { stripDefaults } from '../lib/stripDefaults.js'
 import { normalizeElementUpdates } from '../lib/templateSchema.js'
 import {
   activateClosestLayout,
-  addLayoutForAspect,
   canonicalLayouts,
-  removeVariant,
+  dropUntouchedLayout,
+  layoutForOutput,
 } from '../lib/templateVariants.js'
 import {
   offsetForVideoStart,
@@ -321,34 +321,24 @@ export function createAppState() {
     localStorage.setItem('renderFpsByFormat', JSON.stringify(renderFpsByFormat))
   })
 
-  // Keep the active layout the one closest to the output's shape, as the
-  // renderer picks it, so the canvas always edits what gets rendered. This is
-  // a view switch, not an edit: no undo step, and the "unsaved changes"
-  // check ignores which layout is active.
+  // The output's shape decides which layout is active, so the canvas always
+  // edits what gets rendered; a shape without one gets a fitted starting
+  // point. This is a view switch, not an edit: no undo step, and an untouched
+  // layout counts neither as an unsaved change nor as part of a save.
   $effect(() => {
-    const w = outputWidth
-    const h = outputHeight
-    const c = config
-    if (!c?.variants?.length) return
-    const next = activateClosestLayout(c, w, h)
-    if (next !== c) untrack(() => (config = next))
+    const next = layoutForOutput(config, outputWidth, outputHeight)
+    if (next !== config) untrack(() => (config = next))
   })
 
-  // Add a layout for the output's current shape, built from the active one.
-  function addLayoutForOutput() {
-    if (!config?.scene) return
-    commitConfig(addLayoutForAspect(config, outputWidth, outputHeight))
-  }
-
-  function removeLayoutVariant(index) {
-    if (!config?.variants?.[index]) return
-    commitConfig(removeVariant(config, index))
+  // The config as written to disk.
+  function templateFile(value) {
+    return stripDefaults(toEditorFormat(dropUntouchedLayout(value)))
   }
 
   function templateSnapshot(value) {
-    return value
-      ? JSON.stringify(stripDefaults(toEditorFormat(canonicalLayouts(value))))
-      : null
+    if (!value) return null
+    const layouts = canonicalLayouts(dropUntouchedLayout(value))
+    return JSON.stringify(stripDefaults(toEditorFormat(layouts)))
   }
 
   function markPristine() {
@@ -1398,7 +1388,7 @@ export function createAppState() {
       filename = toFilename(name)
       if (!filename) return
     }
-    await backend.saveTemplate(filename, stripDefaults(toEditorFormat(config)))
+    await backend.saveTemplate(filename, templateFile(config))
     loadedTemplateFilename = filename
     markPristine()
     if (currentPreviewImage) {
@@ -1417,7 +1407,7 @@ export function createAppState() {
     if (!name) return
     const filename = toFilename(name)
     if (!filename) return
-    await backend.saveTemplate(filename, stripDefaults(toEditorFormat(config)))
+    await backend.saveTemplate(filename, templateFile(config))
     loadedTemplateFilename = filename
     markPristine()
     if (currentPreviewImage) {
@@ -1432,7 +1422,7 @@ export function createAppState() {
     const filename = toFilename(name)
     if (!filename) return
     const base = blankTemplate(filename)
-    await backend.saveTemplate(filename, stripDefaults(toEditorFormat(base)))
+    await backend.saveTemplate(filename, templateFile(base))
     config = base
     loadedTemplateFilename = filename
     selectOnly(null)
@@ -1449,8 +1439,7 @@ export function createAppState() {
   async function generateTemplate(prompt, { edit = false } = {}) {
     const trimmed = (prompt ?? '').trim()
     if (!trimmed) return
-    const current =
-      edit && config ? stripDefaults(toEditorFormat(config)) : null
+    const current = edit && config ? templateFile(config) : null
     const result = await backend.generateTemplate(trimmed, current)
     const next = migrateConfig(result)
     // start/end are activity-specific timeline bounds, not template config —
@@ -1631,8 +1620,6 @@ export function createAppState() {
   }
 
   return {
-    addLayoutForOutput,
-    removeLayoutVariant,
     get config() {
       return config
     },

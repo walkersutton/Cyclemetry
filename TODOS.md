@@ -12,8 +12,8 @@
 
 - [x] **Aspect-ratio template variants.** Templates can ship extra layouts
   under `variants` ([{ width, height, elements }]); the renderer and the
-  editor use the layout closest to the output's shape, and the Style section
-  can make a layout for the current output shape.
+  editor use the layout closest to the output's shape. Picking a resolution of
+  a new shape fits a layout for it, kept once it's edited.
 
 - [x] **Composite elements.** A "composite" is a first-class UI concept that wraps a `scene.editor.groups` group behind a simpler interface. The user sees one thing (e.g. "Speed gauge") instead of the 2–3 raw elements that make it up.
   - **Architecture (decided 2026-06): composites are built on the anchor primitive, not a new Rust element type.** Anchoring is the mechanism — `anchor: { target, point, self_point, offset_x, offset_y }` on label/value/rect/image pins an element to a point on a box element (plot/meter/gauge/rect/image), resolved by `Template::resolve_anchors()` before every render/preview/measure, with `vertical_align` keeping text optically centered as values change per frame. A composite is then just authoring sugar: a group whose members ship with anchors pre-wired. This avoids a combinatorial set of bespoke Rust composite variants and makes "expand" nearly a no-op (it already IS elements).

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import {
   activateClosestLayout,
   addLayoutForAspect,
-  aspectLabel,
   canonicalLayouts,
   closestVariantIndex,
+  dropUntouchedLayout,
+  layoutForOutput,
 } from './templateVariants.js'
 
 const wide = [{ type: 'label', id: 'label-0', text: 'Wide', x: 1000, y: 100 }]
@@ -70,10 +71,53 @@ describe('addLayoutForAspect', () => {
   })
 })
 
-describe('aspectLabel', () => {
-  it('names common shapes', () => {
-    assert.equal(aspectLabel(3840, 2160), '16:9')
-    assert.equal(aspectLabel(1080, 1920), '9:16')
-    assert.equal(aspectLabel(1080, 1080), '1:1')
+describe('layoutForOutput', () => {
+  const base = { scene: { width: 3840, height: 2160 }, elements: wide }
+
+  it('uses the stored layout for the shape', () => {
+    assert.deepEqual(layoutForOutput(config, 1080, 1920).elements, tall)
+  })
+  it('returns the same config when the shape already fits', () => {
+    assert.equal(layoutForOutput(base, 1920, 1080), base)
+  })
+  it('fits a layout for a new shape and settles', () => {
+    const next = layoutForOutput(base, 1080, 1920)
+    assert.equal(next.scene.width, 1216)
+    assert.equal(layoutForOutput(next, 1080, 1920), next)
+  })
+  it('leaves no trace of shapes that were only looked at', () => {
+    let c = base
+    for (const [w, h] of [
+      [1080, 1920],
+      [1080, 1080],
+      [1080, 1350],
+      [1920, 1080],
+    ])
+      c = layoutForOutput(c, w, h)
+    assert.deepEqual(c, base)
+  })
+  it('keeps an edited layout and brings it back', () => {
+    const next = layoutForOutput(base, 1080, 1920)
+    const moved = [{ ...next.elements[0], y: 999 }]
+    const back = layoutForOutput({ ...next, elements: moved }, 1920, 1080)
+    assert.deepEqual(back.elements, wide)
+    assert.deepEqual(layoutForOutput(back, 1080, 1920).elements, moved)
+  })
+  it('settles on shapes too thin to match', () => {
+    const next = layoutForOutput(base, 1, 1920)
+    assert.equal(layoutForOutput(next, 1, 1920), next)
+  })
+})
+
+describe('dropUntouchedLayout', () => {
+  it('keeps authored layouts', () => {
+    assert.equal(dropUntouchedLayout(config), config)
+  })
+  it('drops a fitted layout, so saving keeps only the original', () => {
+    const base = { scene: { width: 3840, height: 2160 }, elements: wide }
+    assert.deepEqual(
+      dropUntouchedLayout(layoutForOutput(base, 1080, 1920)),
+      base,
+    )
   })
 })
