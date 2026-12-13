@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const rootDir = path.resolve(__dirname, '..')
 
-function canListen(port) {
+function canBind(port, host) {
   return new Promise((resolve) => {
     const server = net.createServer()
 
@@ -15,8 +15,15 @@ function canListen(port) {
     server.once('listening', () => {
       server.close(() => resolve(true))
     })
-    server.listen(port, '127.0.0.1')
+    server.listen(port, host)
   })
+}
+
+// Vite binds 127.0.0.1, but macOS allows that even while another dev server
+// holds the same port on every interface (Next.js does), and "localhost" would
+// then open the other project. A port is only free if both binds succeed.
+async function canListen(port) {
+  return (await canBind(port, '127.0.0.1')) && (await canBind(port))
 }
 
 function getEphemeralPort() {
@@ -47,7 +54,13 @@ async function findAvailablePort(start) {
   throw new Error(`No available localhost port found from ${start} to ${start + 99}`)
 }
 
-const requestedPort = Number.parseInt(process.env.CYCLEMETRY_DEV_PORT || '', 10)
+// PORT is what preview tools assign, so several branches can run at once and
+// each is reachable where the tool expects it. CYCLEMETRY_DEV_PORT overrides it.
+// With neither set, any free port will do.
+const requestedPort = Number.parseInt(
+  process.env.CYCLEMETRY_DEV_PORT || process.env.PORT || '',
+  10,
+)
 const port =
   Number.isFinite(requestedPort) && requestedPort > 0
     ? await findAvailablePort(requestedPort)

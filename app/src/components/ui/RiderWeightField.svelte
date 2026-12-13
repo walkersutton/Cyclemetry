@@ -93,7 +93,7 @@
         commit()
       }}
       onkeydown={onKeydown}
-      class="w-20 h-7 rounded-[6px] border-0 bg-[var(--panel2)] px-2 text-xs
+      class="w-20 h-7 rounded-[6px] border-0 bg-[var(--panel2)] px-2 text-sm
              text-foreground font-mono focus:outline-none focus:ring-1
              {error
         ? 'ring-1 ring-destructive focus:ring-destructive'
@@ -111,6 +111,6 @@
     </div>
   </div>
   {#if error}
-    <p class="text-[10px] leading-snug text-destructive">{error}</p>
+    <p class="text-xs leading-snug text-destructive">{error}</p>
   {/if}
 </div>

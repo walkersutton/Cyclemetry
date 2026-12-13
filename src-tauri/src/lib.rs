@@ -1,4 +1,5 @@
 mod activity;
+mod intervals;
 mod recent;
 mod render;
 
@@ -1554,6 +1555,7 @@ async fn backend_activity_distance_info(
         rider_weight_kg: None,
         units: None,
         compact_units: None,
+        plot_scope: None,
         lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
@@ -1619,6 +1621,7 @@ async fn backend_activity_metric_range(
         rider_weight_kg: None,
         units: None,
         compact_units: None,
+        plot_scope: None,
         lap_gate: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
@@ -2724,6 +2727,11 @@ pub fn run() {
             backend_activity_start_time_ms,
             backend_activity_metric_range,
             record_gpx_opened,
+            intervals::intervals_status,
+            intervals::intervals_connect,
+            intervals::intervals_disconnect,
+            intervals::intervals_activities,
+            intervals::intervals_import_activity,
         ])
         .setup(move |app| {
             // Init logging FIRST — if anything below panics/fails, we at least have a log.
@@ -2940,9 +2948,15 @@ pub fn run() {
                         &edit_redo,
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::cut(app, None)?,
+                        // WKWebView only gets ⌘C/⌘V in text fields through
+                        // these native items. The page sees the keydown first,
+                        // so the canvas element shortcuts still win.
+                        &PredefinedMenuItem::copy(app, None)?,
+                        &PredefinedMenuItem::paste(app, None)?,
+                        &PredefinedMenuItem::select_all(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
                         &edit_copy,
                         &edit_paste,
-                        &PredefinedMenuItem::select_all(app, None)?,
                     ],
                 )?;
 

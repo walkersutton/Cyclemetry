@@ -55,6 +55,23 @@
   - `--r-md: 10px` — zone panels, cards, dropdowns
   - `--r-lg: 14px` — modals
 
+### Where a setting goes
+Place a setting by what it changes, not by where there is room:
+
+| It changes… | It goes in |
+|---|---|
+| Which part of the ride is shown, and how it plays | Left sidebar → **Timeline** |
+| The default look every element inherits | Left sidebar → **Style** |
+| What is on the overlay, and its stacking order | Left sidebar → **Elements** |
+| One selected element, including overriding a default | Right panel |
+| Files in use and output format (template, activity, video, resolution, FPS) | Header |
+| One export (codec, sizing) | Export dialog |
+| The rider or this computer, whatever is open (units, weight, folder) | Settings |
+
+The left sidebar is always about the whole overlay, broadest first: when, how it looks, what's on it. Add a row to a section that fits before adding a section.
+
+**Sidebar rows:** use `SidebarSection` and `SidebarRow` (label left, control right). Choosing between two or three named options is a `SegmentedControl`, so both outcomes are visible; plain on/off is a `Switch`.
+
 ## Motion
 - **Approach:** Minimal-functional — only transitions that aid comprehension
 - **Easing:** enter: ease-out / exit: ease-in / move: ease-in-out
@@ -71,3 +88,4 @@
 | 2026-04-08 | Industrial Precision aesthetic | The overlay is the product; the editor should disappear |
 | 2026-07-10 | "Faithful Spotify" shell redesign | Solid `#000` canvas with `#121212` panels floating on 8px gaps replaces bordered zones; controls are filled (`#1C1C1C`), not outlined; Render CTA is solid crimson with glow; soft crimson wash behind the preview. From claude.ai/design project "Cyclemetry Redesign" (option 1a). |
 | 2026-10-11 | Drop the crimson canvas wash | The area behind the preview is the plain panel color; the red-to-black glow distracted from the overlay being edited |
+| 2026-12-11 | Left sidebar sorted into Timeline / Style / Elements | Settings had been added wherever there was room. Each one now has a place decided by what it changes (see "Where a setting goes") |

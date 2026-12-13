@@ -95,6 +95,22 @@ impl GeoMapping {
     }
 }
 
+/// The series a chart is built from. `x`/`y` are the drawn vertices; the rest
+/// is empty unless the plot needs it.
+#[derive(Debug, Default)]
+pub struct ChartData {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    /// See [`ChartCache::distance_data`].
+    pub distance: Vec<f64>,
+    /// See [`ChartCache::frame_distance`].
+    pub frame_distance: Vec<f64>,
+    /// See [`ChartCache::frame_points`].
+    pub frame_points: Vec<(f64, f64)>,
+    /// Raw `color_by` series aligned with `x`/`y`.
+    pub color: Vec<f64>,
+}
+
 /// Immutable, pre-rendered chart background plus the coordinate mapping needed
 /// to draw the per-frame position marker.
 pub struct ChartCache {
@@ -111,6 +127,10 @@ pub struct ChartCache {
     /// plots, where the frame grid is independent of the route geometry, so the
     /// rider's position is found by distance rather than by index.
     pub frame_distance: Vec<f64>,
+    /// Marker position in data coords at each output frame, for scalar plots
+    /// whose vertices aren't the frame grid (a whole-ride plot behind a trimmed
+    /// overlay). Empty when vertex `i` is frame `i`.
+    pub frame_points: Vec<(f64, f64)>,
     /// Pixel position of the chart within the full frame.
     pub x_offset: i32,
     pub y_offset: i32,
@@ -146,15 +166,15 @@ pub struct ChartCache {
 }
 
 impl ChartCache {
-    pub fn build(
-        config: &PlotConfig,
-        x_data: Vec<f64>,
-        y_data: Vec<f64>,
-        distance_data: Vec<f64>,
-        frame_distance: Vec<f64>,
-        color_data: Vec<f64>,
-        fonts_dir: &str,
-    ) -> Option<Self> {
+    pub fn build(config: &PlotConfig, data: ChartData, fonts_dir: &str) -> Option<Self> {
+        let ChartData {
+            x: x_data,
+            y: y_data,
+            distance: distance_data,
+            frame_distance,
+            frame_points,
+            color: color_data,
+        } = data;
         if x_data.is_empty() || y_data.is_empty() {
             return None;
         }
@@ -268,6 +288,7 @@ impl ChartCache {
             } else {
                 Vec::new()
             },
+            frame_points,
             x_offset: config.x,
             y_offset: config.y,
             x_min,
@@ -377,13 +398,20 @@ impl ChartCache {
     /// last plotted vertex behind them.
     ///
     /// Course plots resolve this by distance travelled: the route is drawn at the
-    /// track's source density, so it has no per-frame index to look up. Every
-    /// other plot has exactly one vertex per frame and indexes directly.
-    fn marker_position(&self, frame_idx: usize) -> Option<(f64, f64, usize)> {
+    /// track's source density, so it has no per-frame index to look up. A scalar
+    /// plot of the whole ride carries its per-frame positions in `frame_points`;
+    /// every other plot has exactly one vertex per frame and indexes directly.
+    pub(crate) fn marker_position(&self, frame_idx: usize) -> Option<(f64, f64, usize)> {
         if self.geo.is_some() {
             let last_frame = self.frame_distance.len().checked_sub(1)?;
             let travelled = self.frame_distance[frame_idx.min(last_frame)];
             return self.route_at_distance(travelled);
+        }
+        if !self.frame_points.is_empty() {
+            let (x, y) = *self.frame_points.get(frame_idx)?;
+            let x = x.clamp(self.x_min, self.x_max);
+            let behind = self.x_data.partition_point(|&v| v <= x).saturating_sub(1);
+            return Some((x, y, behind));
         }
         if frame_idx >= self.x_data.len() {
             return None;
@@ -958,7 +986,7 @@ fn draw_banded_polyline(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartCache, band_index, draw_banded_polyline, format_point_label};
+    use super::{ChartCache, ChartData, band_index, draw_banded_polyline, format_point_label};
     use crate::template::PlotConfig;
     use skia_safe::{Color, ISize, ImageInfo, Point, Rect};
 
@@ -1016,8 +1044,17 @@ mod tests {
         let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let y: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let grade: Vec<f64> = (0..n).map(|i| if i < n / 2 { 2.0 } else { 8.0 }).collect();
-        let cache = ChartCache::build(&config, x, y, Vec::new(), Vec::new(), grade, "/nonexistent")
-            .unwrap();
+        let cache = ChartCache::build(
+            &config,
+            ChartData {
+                x,
+                y,
+                color: grade,
+                ..ChartData::default()
+            },
+            "/nonexistent",
+        )
+        .unwrap();
         assert!(cache.banding.is_some());
 
         // Deep under the curve on each half. Defaults: 2% → #22c55e, 8% → #f97316.
@@ -1056,8 +1093,17 @@ mod tests {
         let y: Vec<f64> = (0..n).map(|i| i as f64 / n as f64 * 100.0).collect();
         // Band flips green → orange at index 1988, i.e. x = 406 → pixel 162.
         let grade: Vec<f64> = (0..n).map(|i| if i < 1988 { 2.0 } else { 8.0 }).collect();
-        let cache = ChartCache::build(&config, x, y, Vec::new(), Vec::new(), grade, "/nonexistent")
-            .unwrap();
+        let cache = ChartCache::build(
+            &config,
+            ChartData {
+                x,
+                y,
+                color: grade,
+                ..ChartData::default()
+            },
+            "/nonexistent",
+        )
+        .unwrap();
         assert!(cache.banding.is_some());
 
         // Deep under the curve either side of the true edge. Index sampling
@@ -1233,11 +1279,14 @@ mod tests {
 
         let cache = ChartCache::build(
             &config,
-            vec![1.0, 2.0, 3.0],
-            vec![1.0, 2.0, 3.0],
-            vec![0.0, 10.0, 20.0],
-            vec![0.0, 10.0, 20.0],
-            vec![1.0, 2.0, 3.0],
+            ChartData {
+                x: vec![1.0, 2.0, 3.0],
+                y: vec![1.0, 2.0, 3.0],
+                distance: vec![0.0, 10.0, 20.0],
+                frame_distance: vec![0.0, 10.0, 20.0],
+                color: vec![1.0, 2.0, 3.0],
+                ..ChartData::default()
+            },
             "/nonexistent/fonts",
         );
         let cache = cache.expect("course chart cache should build");

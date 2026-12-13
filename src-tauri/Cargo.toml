@@ -44,6 +44,7 @@ libc = "0.2"
 quick-xml = "0.37"
 chrono = { version = "0.4", features = ["serde"] }
 fitparser = "0.6"
+flate2 = "1"
 resvg = "0.44"
 image-webp = "0.1.3"
 wuff = "0.2"

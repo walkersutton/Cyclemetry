@@ -10,6 +10,7 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "fitparser",
+ "flate2",
  "image-webp",
  "libc",
  "log",
