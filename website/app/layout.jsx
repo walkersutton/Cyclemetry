@@ -34,7 +34,7 @@ const navbar = (
   <Navbar
     logo={
       <span className="cyclemetry-navbar-logo">
-        <img src="/logo.png" alt="" width="24" height="24" className="cyclemetry-navbar-logo-mark" />
+        <img src="/logo.svg" alt="" width="24" height="24" className="cyclemetry-navbar-logo-mark" />
         Cyclemetry
       </span>
     }
@@ -50,9 +50,10 @@ export default async function RootLayout({ children }) {
     <html lang="en" dir="ltr" suppressHydrationWarning>
       {/* Dark-only site: without this, phones in light mode get a white status bar. */}
       <Head backgroundColor={{ dark: '#09090b', light: '#09090b' }}>
-        <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=2" />
-        <link rel="icon" href="/favicon.ico?v=2" />
-        <link rel="shortcut icon" href="/favicon.ico?v=2" />
+        <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+        <link rel="icon" type="image/png" sizes="512x512" href="/logo.png?v=3" />
+        <link rel="icon" href="/favicon.ico?v=3" />
+        <link rel="shortcut icon" href="/favicon.ico?v=3" />
       </Head>
       <body>
         {/* Pageviews go to stats.walkersutton.com by way of this domain
