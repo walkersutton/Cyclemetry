@@ -2005,6 +2005,7 @@ struct DemoCache {
     template: render::template::Template,
     activity: render::activity::Activity,
     scene_cache: render::frame::SceneCache,
+    built_at: std::time::Instant,
 }
 type SharedDemoCache = Arc<Mutex<Option<DemoCache>>>;
 
@@ -2328,7 +2329,14 @@ async fn native_demo(
 
         let needs_rebuild = match &*guard {
             None => true,
-            Some(c) => c.gpx_key != gpx_path || c.config_hash != config_hash,
+            // A map that couldn't be downloaded gets another try once the
+            // cool-down is over, instead of staying blank until an edit.
+            Some(c) => {
+                c.gpx_key != gpx_path
+                    || c.config_hash != config_hash
+                    || (c.scene_cache.is_missing_map()
+                        && c.built_at.elapsed() > basemap::RETRY_AFTER)
+            }
         };
 
         if needs_rebuild {
@@ -2377,6 +2385,7 @@ async fn native_demo(
                 template: preview_template,
                 activity,
                 scene_cache,
+                built_at: std::time::Instant::now(),
             });
         }
 

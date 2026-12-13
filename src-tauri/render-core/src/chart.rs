@@ -7,8 +7,9 @@ use skia_safe::{
     Canvas, Color, ISize, ImageInfo, Paint, PaintStyle, PathBuilder, Point, Rect, Typeface,
 };
 
-use crate::basemap::{FeatureKind, GeoBox};
+use crate::basemap::{BasemapRequest, FeatureKind, GeoBox};
 use crate::color::to_skia_color;
+use crate::follow::FollowView;
 use crate::template::{BasemapConfig, CourseMarkerConfig, PlotConfig, PointLabelConfig};
 use crate::units;
 
@@ -110,6 +111,8 @@ pub struct ChartData {
     pub frame_points: Vec<(f64, f64)>,
     /// Raw `color_by` series aligned with `x`/`y`.
     pub color: Vec<f64>,
+    /// The full ride as (lon, lat), for a follow camera's map.
+    pub whole_route: Vec<(f64, f64)>,
 }
 
 /// Immutable, pre-rendered chart background plus the coordinate mapping needed
@@ -164,6 +167,10 @@ pub struct ChartCache {
     pub line_width: f32,
     /// Banded coloring by a second attribute (None = single-color plot).
     pub banding: Option<Banding>,
+    /// Follow camera (course plots); replaces everything else this draws.
+    pub follow: Option<FollowView>,
+    /// The template asks for a basemap but its data couldn't be had.
+    pub missing_map: bool,
 }
 
 impl ChartCache {
@@ -175,6 +182,7 @@ impl ChartCache {
             frame_distance,
             frame_points,
             color: color_data,
+            whole_route,
         } = data;
         if x_data.is_empty() || y_data.is_empty() {
             return None;
@@ -244,6 +252,27 @@ impl ChartCache {
             })
         });
 
+        let follow = config.effective_follow().and_then(|cfg| {
+            let route: Vec<(f64, f64)> =
+                x_data.iter().copied().zip(y_data.iter().copied()).collect();
+            FollowView::build(
+                config,
+                cfg,
+                &route,
+                &distance_data,
+                &whole_route,
+                &frame_distance,
+                fonts_dir,
+            )
+        });
+
+        // The follow camera draws everything itself, every frame.
+        let mut missing_map = follow.as_ref().is_some_and(FollowView::is_missing_map);
+        let (surf_w, surf_h) = if follow.is_some() {
+            (1, 1)
+        } else {
+            (surf_w, surf_h)
+        };
         let background = render_chart_background(
             surf_w,
             surf_h,
@@ -260,6 +289,7 @@ impl ChartCache {
             geo.as_ref(),
             banding.as_ref(),
             fonts_dir,
+            &mut missing_map,
         );
 
         // Load the point-label typeface once (None when no label configured, or on course maps).
@@ -316,6 +346,8 @@ impl ChartCache {
             line_color: config.line_color(),
             line_width: config.line_width(),
             banding,
+            follow,
+            missing_map,
         })
     }
 
@@ -495,6 +527,13 @@ impl ChartCache {
 
     /// Draw onto a canvas: blit background then draw position marker for frame_idx.
     pub fn draw_on_canvas(&self, canvas: &Canvas, frame_idx: usize) {
+        if let Some(follow) = &self.follow {
+            let last = self.frame_distance.len().saturating_sub(1);
+            if let Some(&travelled) = self.frame_distance.get(frame_idx.min(last)) {
+                follow.draw(canvas, travelled);
+            }
+            return;
+        }
         // 1. Composite the cached chart background.
         canvas.draw_image(
             &self.background,
@@ -705,6 +744,7 @@ fn render_chart_background(
     geo: Option<&GeoMapping>,
     banding: Option<&Banding>,
     fonts_dir: &str,
+    missing_map: &mut bool,
 ) -> skia_safe::Image {
     let DataBounds {
         x_min,
@@ -743,8 +783,9 @@ fn render_chart_background(
     };
 
     // Real streets under the route (course plots with a `basemap`).
-    if let (Some(g), Some(bm)) = (geo, config.basemap.as_ref()) {
-        draw_basemap(canvas, surf_w, surf_h, plot_bounds, g, bm, fonts_dir);
+    // A follow camera draws its own map.
+    if let (Some(g), Some(bm), None) = (geo, config.basemap.as_ref(), config.effective_follow()) {
+        *missing_map = !draw_basemap(canvas, surf_w, surf_h, plot_bounds, g, bm, fonts_dir);
     }
 
     // Build the line path using PathBuilder (Path is immutable in skia-safe 0.93+)
@@ -849,7 +890,7 @@ fn visible_geo_box(surf_w: i32, surf_h: i32, plot: &PlotBounds, g: &GeoMapping) 
 
 /// Draw OpenStreetMap streets, water and parks over the whole chart surface,
 /// then the ODbL credit. Missing data (no source, offline) draws only the
-/// land fill, so the template still reads as a map panel.
+/// land fill, so the template still reads as a map panel, and returns false.
 fn draw_basemap(
     canvas: &Canvas,
     surf_w: i32,
@@ -858,7 +899,7 @@ fn draw_basemap(
     g: &GeoMapping,
     cfg: &BasemapConfig,
     fonts_dir: &str,
-) {
+) -> bool {
     let full = Rect::from_iwh(surf_w, surf_h);
     canvas.save();
     let radius = cfg.radius.unwrap_or(0.0).max(0.0);
@@ -881,9 +922,9 @@ fn draw_basemap(
     }
 
     let visible = visible_geo_box(surf_w, surf_h, plot, g);
-    let Some(map) = crate::basemap::basemap_for(&visible) else {
+    let Some(map) = crate::basemap::basemap_for(&BasemapRequest::area(&visible)) else {
         canvas.restore();
-        return;
+        return false;
     };
     let to_px = |(lon, lat): (f64, f64)| g.to_pixel(lon, lat, plot);
     let path_of = |rings: &[Vec<(f64, f64)>]| {
@@ -910,9 +951,10 @@ fn draw_basemap(
     // Areas first (sea, lakes, parks), then lines thinnest-first so major
     // roads sit on top at junctions.
     let layers: [(FeatureKind, &str, f32); 8] = [
+        // Parks under water: marine reserves cover open sea.
+        (FeatureKind::Park, park, 0.0),
         (FeatureKind::Sea, water, 0.0),
         (FeatureKind::Water, water, 0.0),
-        (FeatureKind::Park, park, 0.0),
         (FeatureKind::River, water, w * 1.4),
         (FeatureKind::Path, road, w * 0.6),
         (FeatureKind::MinorRoad, road, w),
@@ -961,6 +1003,7 @@ fn draw_basemap(
         );
     }
     canvas.restore();
+    true
 }
 
 /// Fill the area under the curve with per-band colors, TdF-profile style.
@@ -1439,17 +1482,16 @@ mod tests {
     impl crate::basemap::BasemapSource for FixedSource {
         fn basemap(
             &self,
-            bbox: &crate::basemap::GeoBox,
-            _detail: crate::basemap::Detail,
+            request: &crate::basemap::BasemapRequest,
         ) -> Option<std::sync::Arc<crate::basemap::Basemap>> {
-            *ASKED.lock().unwrap() = Some(*bbox);
+            *ASKED.lock().unwrap() = Some(request.bbox);
             let json = r#"{"elements":[
               {"type":"way","tags":{"natural":"coastline"},
                "geometry":[{"lat":3,"lon":0.5},{"lat":-2,"lon":0.5}]},
               {"type":"way","tags":{"highway":"primary"},
                "geometry":[{"lat":0.75,"lon":-1},{"lat":0.75,"lon":2}]}
             ]}"#;
-            crate::basemap::Basemap::from_overpass_json(json, bbox)
+            crate::basemap::Basemap::from_overpass_json(json, &request.bbox)
                 .ok()
                 .map(std::sync::Arc::new)
         }

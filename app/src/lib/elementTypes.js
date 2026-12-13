@@ -199,6 +199,7 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {'distance'} [x_axis] Horizontal axis basis for non-course plots; absent = evenly spaced by time.
  * @property {'activity'|'overlay'} [scope] Draw the whole activity or only the trimmed overlay window; absent = follow the timeline's "Plots show" choice.
  * @property {BasemapConfig} [basemap] Course plots only: draw an OpenStreetMap street map under the route.
+ * @property {FollowConfig} [follow] Course plots only: tilted, heading-up map of the road just ahead instead of the whole route.
  */
 
 /**
@@ -215,6 +216,27 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {number} [attribution_size] Font size of the required OpenStreetMap credit.
  * @property {string} [attribution_color]
  * @property {string} [attribution_font]
+ * @property {string} [road_edge] This and the properties below only apply with `follow`.
+ * @property {number} [road_edge_width]
+ * @property {string} [building] Roof color; absent = no buildings.
+ * @property {string} [building_side]
+ * @property {number} [building_height]
+ * @property {number} [opacity] Opacity of the map; the route and badges stay solid.
+ * @property {string} [border_color]
+ * @property {number} [border_width]
+ */
+
+/**
+ * Follow camera of a course plot: the map moves and turns with the rider.
+ * @typedef {Object} FollowConfig
+ * @property {number} [ahead] Metres of road between the rider and the top edge.
+ * @property {number} [pitch] Tilt in degrees, 0 (straight down) to 60.
+ * @property {number} [anchor_y] Rider's height in the panel, 0.5 to 0.95.
+ * @property {number} [badge_size] Diameter of the rider badge; the others scale from it.
+ * @property {string} [badge_color]
+ * @property {string} [badge_icon_color]
+ * @property {boolean} [north] Show the north badge (default true).
+ * @property {string} [destination_color] Finish badge color; absent = no badge.
  */
 
 // Mirrors DEFAULT_GRADIENT_BANDS in src-tauri/src/render/template.rs: descent,

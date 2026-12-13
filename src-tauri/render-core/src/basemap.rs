@@ -58,6 +58,11 @@ impl GeoBox {
         (dx * dx + dy * dy).sqrt()
     }
 
+    fn area_km2(&self) -> f64 {
+        let mid = ((self.south + self.north) / 2.0).to_radians();
+        (self.east - self.west) * mid.cos() * 111.32 * (self.north - self.south) * 110.57
+    }
+
     /// Stable key for caches, e.g. `25.770_-80.140_25.790_-80.120`.
     pub fn key(&self) -> String {
         format!(
@@ -75,6 +80,8 @@ impl GeoBox {
 /// would otherwise pull every residential street in three counties.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Detail {
+    /// Follow-camera maps of ordinary rides: every street plus buildings.
+    Block,
     /// Up to ~12 km across: every street, bike paths, parks, rivers.
     Street,
     /// Up to ~45 km: through roads (down to unclassified), parks, rivers.
@@ -97,6 +104,7 @@ impl Detail {
 
     pub fn as_str(&self) -> &'static str {
         match self {
+            Detail::Block => "block",
             Detail::Street => "street",
             Detail::City => "city",
             Detail::Region => "region",
@@ -105,45 +113,171 @@ impl Detail {
     }
 }
 
-/// Overpass QL for everything a basemap draws inside `b` at `detail`.
-pub fn overpass_query(b: &GeoBox, detail: Detail) -> String {
-    let roads = match detail {
-        Detail::Street => {
-            "motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|\
-             secondary_link|tertiary_link|unclassified|residential|living_street|pedestrian|\
-             cycleway|path"
-        }
-        Detail::City => {
-            "motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|\
-             secondary_link|tertiary_link|unclassified"
-        }
-        Detail::Region => "motorway|trunk|primary|secondary|motorway_link|trunk_link",
-        Detail::Country => "motorway|trunk|primary",
-    };
-    let mut q = format!(
-        "[out:json][timeout:90][bbox:{:.5},{:.5},{:.5},{:.5}];\n(\n",
-        b.south, b.west, b.north, b.east
-    );
-    q.push_str(&format!("  way[\"highway\"~\"^({roads})$\"];\n"));
-    q.push_str("  way[\"natural\"=\"coastline\"];\n");
-    q.push_str("  way[\"natural\"=\"water\"];\n  relation[\"natural\"=\"water\"];\n");
-    q.push_str("  way[\"waterway\"=\"riverbank\"];\n  relation[\"waterway\"=\"riverbank\"];\n");
-    q.push_str("  way[\"landuse\"~\"^(reservoir|basin)$\"];\n");
-    if matches!(detail, Detail::Street | Detail::City) {
-        q.push_str("  way[\"waterway\"~\"^(river|canal)$\"];\n");
-        let parks = "park|garden|golf_course|nature_reserve|recreation_ground";
-        q.push_str(&format!("  way[\"leisure\"~\"^({parks})$\"];\n"));
-        q.push_str(&format!("  relation[\"leisure\"~\"^({parks})$\"];\n"));
-        q.push_str(
-            "  way[\"landuse\"~\"^(forest|grass|recreation_ground|cemetery|village_green)$\"];\n",
-        );
-        q.push_str("  way[\"natural\"=\"wood\"];\n");
-    }
-    q.push_str(");\nout geom;\n");
-    q
+/// Corridor grid. Coarse enough that a request says roughly where a ride
+/// went rather than tracing it, and that a small template edit asks for the
+/// same area again. ~1 km.
+const TILE_DEG: f64 = 0.01;
+
+/// What map to get: everything in a box, or only what lies near a route.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BasemapRequest {
+    /// The whole area. The sea is always built for all of it.
+    pub bbox: GeoBox,
+    /// Boxes to get streets, parks and so on for. Empty = all of `bbox`.
+    pub corridor: Vec<GeoBox>,
+    pub detail: Detail,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl BasemapRequest {
+    /// Everything inside `visible` (snapped outward).
+    pub fn area(visible: &GeoBox) -> BasemapRequest {
+        let bbox = visible.snapped();
+        BasemapRequest {
+            bbox,
+            corridor: Vec::new(),
+            detail: Detail::for_box(&bbox),
+        }
+    }
+
+    /// Everything within `radius_m` of a (lon, lat) route. A follow camera
+    /// shows street-level detail along the whole ride, and the box around a
+    /// long ride holds far too many streets to fetch them all.
+    pub fn along(route: &[(f64, f64)], radius_m: f64) -> BasemapRequest {
+        // Round up so nudging the camera doesn't ask for a new map.
+        let radius = (radius_m / 250.0).ceil() * 250.0;
+        let mut tiles = std::collections::BTreeSet::new();
+        let tile = |deg: f64| (deg / TILE_DEG).floor() as i64;
+        for &(lon, lat) in route {
+            let dy = radius / 110_574.0;
+            let dx = radius / (111_320.0 * lat.to_radians().cos().max(0.01));
+            for ty in tile(lat - dy)..=tile(lat + dy) {
+                for tx in tile(lon - dx)..=tile(lon + dx) {
+                    tiles.insert((ty, tx));
+                }
+            }
+        }
+        let corridor = merge_tiles(&tiles);
+        let hull = |f: fn(&GeoBox) -> f64, pick: fn(f64, f64) -> f64, start: f64| {
+            corridor.iter().map(f).fold(start, pick)
+        };
+        let bbox = GeoBox {
+            south: hull(|b| b.south, f64::min, f64::INFINITY),
+            west: hull(|b| b.west, f64::min, f64::INFINITY),
+            north: hull(|b| b.north, f64::max, f64::NEG_INFINITY),
+            east: hull(|b| b.east, f64::max, f64::NEG_INFINITY),
+        };
+        let km2: f64 = corridor.iter().map(GeoBox::area_km2).sum();
+        BasemapRequest {
+            bbox,
+            corridor,
+            detail: match km2 {
+                a if a <= 200.0 => Detail::Block,
+                a if a <= 800.0 => Detail::Street,
+                a if a <= 3000.0 => Detail::City,
+                _ => Detail::Region,
+            },
+        }
+    }
+
+    /// Stable name for caches.
+    pub fn key(&self) -> String {
+        if self.corridor.is_empty() {
+            return format!("{}_{}", self.bbox.key(), self.detail.as_str());
+        }
+        // FNV-1a: the name has to stay the same across app versions.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in self.corridor.iter().flat_map(|b| b.key().into_bytes()) {
+            hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{}_{hash:016x}_{}", self.bbox.key(), self.detail.as_str())
+    }
+
+    /// Overpass QL for everything the map draws.
+    pub fn overpass_query(&self) -> String {
+        let detail = self.detail;
+        let roads = match detail {
+            Detail::Block | Detail::Street => {
+                "motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|\
+                 secondary_link|tertiary_link|unclassified|residential|living_street|pedestrian|\
+                 cycleway|path"
+            }
+            Detail::City => {
+                "motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|\
+                 secondary_link|tertiary_link|unclassified"
+            }
+            Detail::Region => "motorway|trunk|primary|secondary|motorway_link|trunk_link",
+            Detail::Country => "motorway|trunk|primary",
+        };
+        let coords =
+            |b: &GeoBox| format!("{:.5},{:.5},{:.5},{:.5}", b.south, b.west, b.north, b.east);
+        let mut q = format!(
+            "[out:json][timeout:90][bbox:{}];\n(\n  way[\"natural\"=\"coastline\"];\n",
+            coords(&self.bbox)
+        );
+        let boxes: Vec<String> = if self.corridor.is_empty() {
+            vec![String::new()]
+        } else {
+            self.corridor
+                .iter()
+                .map(|b| format!("({})", coords(b)))
+                .collect()
+        };
+        let parks = "park|garden|golf_course|nature_reserve|recreation_ground";
+        for b in &boxes {
+            q.push_str(&format!("  way[\"highway\"~\"^({roads})$\"]{b};\n"));
+            q.push_str(&format!("  wr[\"natural\"=\"water\"]{b};\n"));
+            q.push_str(&format!("  wr[\"waterway\"=\"riverbank\"]{b};\n"));
+            q.push_str(&format!("  way[\"landuse\"~\"^(reservoir|basin)$\"]{b};\n"));
+            if matches!(detail, Detail::Block | Detail::Street | Detail::City) {
+                q.push_str(&format!("  way[\"waterway\"~\"^(river|canal)$\"]{b};\n"));
+                q.push_str(&format!("  wr[\"leisure\"~\"^({parks})$\"]{b};\n"));
+                q.push_str(&format!(
+                    "  way[\"landuse\"~\"^(forest|grass|recreation_ground|cemetery|village_green)$\"]{b};\n"
+                ));
+                q.push_str(&format!("  way[\"natural\"=\"wood\"]{b};\n"));
+            }
+            if detail == Detail::Block {
+                q.push_str(&format!("  way[\"building\"]{b};\n"));
+            }
+        }
+        q.push_str(");\nout geom;\n");
+        q
+    }
+}
+
+/// Cover a set of (row, column) tiles with as few boxes as is easy: runs
+/// along each row, then stacked rows with the same run.
+fn merge_tiles(tiles: &std::collections::BTreeSet<(i64, i64)>) -> Vec<GeoBox> {
+    // (first row, last row, first column, last column)
+    let mut runs: Vec<[i64; 4]> = Vec::new();
+    for &(ty, tx) in tiles {
+        match runs.last_mut() {
+            Some(r) if r[0] == ty && r[3] + 1 == tx => r[3] = tx,
+            _ => runs.push([ty, ty, tx, tx]),
+        }
+    }
+    let mut merged: Vec<[i64; 4]> = Vec::new();
+    for run in runs {
+        match merged
+            .iter_mut()
+            .find(|m| m[1] + 1 == run[0] && m[2] == run[2] && m[3] == run[3])
+        {
+            Some(m) => m[1] = run[1],
+            None => merged.push(run),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|[y0, y1, x0, x1]| GeoBox {
+            south: y0 as f64 * TILE_DEG,
+            west: x0 as f64 * TILE_DEG,
+            north: (y1 + 1) as f64 * TILE_DEG,
+            east: (x1 + 1) as f64 * TILE_DEG,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FeatureKind {
     /// Open sea, built from coastline ways.
     Sea,
@@ -161,13 +295,15 @@ pub enum FeatureKind {
     MinorRoad,
     /// Bike paths and paths.
     Path,
+    /// Building footprints. Only follow-camera maps draw them.
+    Building,
 }
 
 impl FeatureKind {
     pub fn is_area(&self) -> bool {
         matches!(
             self,
-            FeatureKind::Sea | FeatureKind::Water | FeatureKind::Park
+            FeatureKind::Sea | FeatureKind::Water | FeatureKind::Park | FeatureKind::Building
         )
     }
 }
@@ -217,6 +353,9 @@ fn classify(tags: &serde_json::Map<String, serde_json::Value>) -> Option<Feature
     ) || tag("natural") == Some("wood")
     {
         return Some(FeatureKind::Park);
+    }
+    if tag("building").is_some_and(|b| b != "no") {
+        return Some(FeatureKind::Building);
     }
     None
 }
@@ -287,6 +426,13 @@ impl Basemap {
     pub fn from_overpass_json(json: &str, bbox: &GeoBox) -> Result<Basemap, String> {
         let root: serde_json::Value =
             serde_json::from_str(json).map_err(|e| format!("basemap JSON: {e}"))?;
+        // A query that ran out of time still answers 200, with whatever it had
+        // so far and the reason in `remark`.
+        if let Some(remark) = root.get("remark").and_then(|r| r.as_str())
+            && remark.contains("error")
+        {
+            return Err(format!("basemap incomplete: {remark}"));
+        }
         let elements = root
             .get("elements")
             .and_then(|e| e.as_array())
@@ -546,7 +692,7 @@ fn sea_rings(coast: Vec<Vec<Pt>>, b: &GeoBox) -> Vec<Vec<Pt>> {
 /// Supplies basemap data for a box. Implemented by the host (the desktop app
 /// fetches from the Overpass API and caches on disk). May block.
 pub trait BasemapSource: Send + Sync {
-    fn basemap(&self, bbox: &GeoBox, detail: Detail) -> Option<Arc<Basemap>>;
+    fn basemap(&self, request: &BasemapRequest) -> Option<Arc<Basemap>>;
 }
 
 static SOURCE: OnceLock<Box<dyn BasemapSource>> = OnceLock::new();
@@ -556,14 +702,13 @@ pub fn set_basemap_source(source: Box<dyn BasemapSource>) {
     let _ = SOURCE.set(source);
 }
 
-/// Basemap covering `visible` (snapped outward), or `None` when no source is
-/// registered or the data can't be had (offline, server busy).
-pub fn basemap_for(visible: &GeoBox) -> Option<Arc<Basemap>> {
-    if !visible.is_valid() {
+/// The requested map, or `None` when no source is registered or the data
+/// can't be had (offline, server busy).
+pub fn basemap_for(request: &BasemapRequest) -> Option<Arc<Basemap>> {
+    if !request.bbox.is_valid() {
         return None;
     }
-    let b = visible.snapped();
-    SOURCE.get()?.basemap(&b, Detail::for_box(&b))
+    SOURCE.get()?.basemap(request)
 }
 
 #[cfg(test)]
@@ -678,8 +823,38 @@ mod tests {
             east: -122.0,
         };
         assert_eq!(Detail::for_box(&big), Detail::Region);
-        assert!(overpass_query(&small, Detail::Street).contains("residential"));
-        assert!(!overpass_query(&big, Detail::Region).contains("residential"));
+        let query = |b: &GeoBox| BasemapRequest::area(b).overpass_query();
+        assert!(query(&small).contains("residential"));
+        assert!(!query(&big).contains("residential"));
+    }
+
+    #[test]
+    fn corridor_covers_the_route_but_not_the_box_around_it() {
+        // A long diagonal: the box around it is mostly nowhere near it.
+        let route: Vec<_> = (0..=400)
+            .map(|i| (-72.5 + i as f64 * 0.001, 41.0 + i as f64 * 0.001))
+            .collect();
+        let req = BasemapRequest::along(&route, 600.0);
+        assert!(
+            route
+                .iter()
+                .all(|&p| req.corridor.iter().any(|b| b.contains(p)))
+        );
+        let covered: f64 = req.corridor.iter().map(GeoBox::area_km2).sum();
+        assert!(covered < req.bbox.area_km2() / 5.0, "{covered}");
+        assert_eq!(req.detail, Detail::Block);
+        let q = req.overpass_query();
+        assert_eq!(q.matches("[\"building\"]").count(), req.corridor.len());
+        assert_eq!(q.matches("coastline").count(), 1);
+        // A slightly different camera asks for the same map.
+        assert_eq!(req.key(), BasemapRequest::along(&route, 640.0).key());
+        assert_ne!(req.key(), BasemapRequest::along(&route[..200], 600.0).key());
+    }
+
+    #[test]
+    fn timed_out_query_is_an_error_not_a_partial_map() {
+        let json = r#"{"elements":[],"remark":"runtime error: Query timed out"}"#;
+        assert!(Basemap::from_overpass_json(json, &bx()).is_err());
     }
 
     #[test]

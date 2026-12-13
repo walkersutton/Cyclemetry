@@ -7,6 +7,7 @@ pub mod activity;
 pub mod basemap;
 pub mod chart;
 pub mod color;
+pub mod follow;
 pub mod frame;
 pub mod template;
 pub mod units;

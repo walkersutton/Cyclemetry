@@ -280,6 +280,7 @@ impl Element {
                 c.x = (c.x as f64 * factor).round() as i32;
                 c.y = (c.y as f64 * factor).round() as i32;
                 c.font_size = c.font_size.map(|v| v * f32f);
+                c.outline_width = c.outline_width.map(|v| v * f32f);
                 scale_anchor(&mut c.anchor, f32f);
             }
             Element::Plot(c) => {
@@ -315,6 +316,12 @@ impl Element {
                     b.road_width = b.road_width.map(|v| v * f32f);
                     b.radius = b.radius.map(|v| v * f32f);
                     b.attribution_size = b.attribution_size.map(|v| v * f32f);
+                    b.road_edge_width = b.road_edge_width.map(|v| v * f32f);
+                    b.building_height = b.building_height.map(|v| v * f32f);
+                    b.border_width = b.border_width.map(|v| v * f32f);
+                }
+                if let Some(f) = c.follow.as_mut() {
+                    f.badge_size = f.badge_size.map(|v| v * f32f);
                 }
             }
             Element::Meter(c) => {
@@ -466,6 +473,12 @@ pub struct ValueConfig {
     pub italic: Option<bool>,
     pub color: Option<String>,
     pub opacity: Option<f32>,
+    /// Outline around the glyphs, so light text stays readable on any footage.
+    /// `outline_width` is how far it extends past the letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_width: Option<f32>,
     pub unit: Option<String>,
     /// Compound-unit style for an "auto" suffix, filled from `scene.compact_units`
     /// by `apply_compact_units` (see [`SceneConfig::compact_units`]).
@@ -569,6 +582,40 @@ pub struct PlotConfig {
     /// the plot draws as if this were absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basemap: Option<Box<BasemapConfig>>,
+    /// Course plots only: instead of the whole route from above, show the road
+    /// just ahead on a tilted map that moves and turns with the rider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Box<FollowConfig>>,
+}
+
+/// Follow camera of a course plot (see `follow.rs`). `line` styles the route
+/// ahead; `point`, `markers`, `margin` and `color_by` belong to the flat map
+/// and are ignored.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FollowConfig {
+    /// Metres of road between the rider and the top edge. Default 400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<f64>,
+    /// Tilt in degrees, 0 (straight down) to 60. Default 45.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f32>,
+    /// Rider's height in the panel, 0.5 (middle) to 0.95. Default 0.78.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_y: Option<f32>,
+    /// Diameter of the rider badge; the others scale from it. Default 44.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_icon_color: Option<String>,
+    /// Show an "N" badge on the edge toward north. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub north: Option<bool>,
+    /// Color of the finish badge, which waits on the edge until the end of
+    /// the route comes into view. Absent = no badge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_color: Option<String>,
 }
 
 /// Look of an OpenStreetMap basemap under a course plot. Colors are hex
@@ -599,6 +646,27 @@ pub struct BasemapConfig {
     /// paths 0.6x.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub road_width: Option<f32>,
+    /// Outline color of roads, drawn `road_edge_width` wide on each side.
+    /// Like the building and opacity settings, only used with `follow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road_edge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road_edge_width: Option<f32>,
+    /// Building roofs. Absent = no buildings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<String>,
+    /// Building walls, shown when `building_height` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building_height: Option<f32>,
+    /// Opacity of the map, 0 to 1. The route and badges stay solid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f32>,
     /// Round the map's corners (clips the map, not the route).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
@@ -1001,6 +1069,11 @@ impl PlotConfig {
         } else {
             self.point_label.as_ref()
         }
+    }
+
+    /// The follow camera, which only means something on a map.
+    pub fn effective_follow(&self) -> Option<&FollowConfig> {
+        self.follow.as_deref().filter(|_| self.is_course())
     }
 
     pub fn line_width(&self) -> f32 {

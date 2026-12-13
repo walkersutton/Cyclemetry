@@ -2741,7 +2741,8 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
               <Select
                 value={item.segment_shape ?? 'rect'}
                 options={METER_SEGMENT_SHAPES}
-                onchange={(v) => update('segment_shape', v === 'rect' ? undefined : v)}
+                onchange={(v) =>
+                  update('segment_shape', v === 'rect' ? undefined : v)}
               />
             </label>
           {/if}

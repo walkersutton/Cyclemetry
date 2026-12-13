@@ -331,16 +331,33 @@ impl OverlayElement for ValueConfig {
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(color);
+            // The outline goes underneath; half of a stroke falls inside the
+            // letter, hence twice the width.
+            let outline = match (&self.outline_color, self.outline_width) {
+                (Some(c), Some(w)) if w > 0.0 => {
+                    let mut p = paint.clone();
+                    p.set_color(crate::color::to_skia_color(c, self.opacity));
+                    p.set_style(skia_safe::PaintStyle::Stroke);
+                    p.set_stroke_width(w * 2.0);
+                    p.set_stroke_join(skia_safe::PaintJoin::Round);
+                    Some(p)
+                }
+                _ => None,
+            };
             let baseline = align_baseline_y(self.y as f32, &font, self.vertical_align.as_deref());
             if self.tabular_figures.unwrap_or(false) {
-                let cell = digit_cell_width(&font, Some(&paint));
-                let text_w = measure_tabular_str(&font, &display, Some(&paint), cell);
+                let cell = digit_cell_width(&font, None);
+                let text_w = measure_tabular_str(&font, &display, None, cell);
                 let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
-                draw_tabular_str(canvas, &display, (draw_x, baseline), &font, &paint, cell);
+                for p in outline.iter().chain([&paint]) {
+                    draw_tabular_str(canvas, &display, (draw_x, baseline), &font, p, cell);
+                }
             } else {
-                let text_w = font.measure_str(&display, Some(&paint)).0;
+                let text_w = font.measure_str(&display, None).0;
                 let draw_x = align_x(self.x as f32, text_w, self.text_align.as_deref());
-                canvas.draw_str(&display, (draw_x, baseline), &font, &paint);
+                for p in outline.iter().chain([&paint]) {
+                    canvas.draw_str(&display, (draw_x, baseline), &font, p);
+                }
             }
         }
     }
@@ -416,9 +433,17 @@ impl OverlayElement for PlotConfig {
                 }
             })
             .unwrap_or_default();
+        // The follow camera's map covers the whole ride however it's trimmed.
+        let whole_route = if self.effective_follow().is_some() {
+            let whole = activity.whole_ride.as_deref().unwrap_or(activity);
+            whole.route.iter().map(|&(lat, lon)| (lon, lat)).collect()
+        } else {
+            Vec::new()
+        };
         ChartCache::build(
             self,
             ChartData {
+                whole_route,
                 x,
                 y,
                 distance,
@@ -449,11 +474,15 @@ impl OverlayElement for PlotConfig {
             let r = ((self.width as f32).powi(2) + (self.height as f32).powi(2)).sqrt() / 2.0;
             Some((cx - r, cy - r, cx + r, cy + r))
         } else {
+            // Follow-camera badges sit centered on the panel's edge.
+            let out = self
+                .effective_follow()
+                .map_or(0.0, crate::follow::badge_overhang);
             Some((
-                self.x as f32,
-                self.y as f32,
-                self.x as f32 + self.width as f32,
-                self.y as f32 + self.height as f32,
+                self.x as f32 - out,
+                self.y as f32 - out,
+                self.x as f32 + self.width as f32 + out,
+                self.y as f32 + self.height as f32 + out,
             ))
         }
     }
@@ -469,7 +498,8 @@ impl OverlayElement for PlotConfig {
             canvas.save();
             canvas.rotate(rotation, Some(skia_safe::Point::new(cx, cy)));
         }
-        let needs_dynamic_chart = self.has_position_markers()
+        let needs_dynamic_chart = self.effective_follow().is_some()
+            || self.has_position_markers()
             || self
                 .markers
                 .as_ref()
@@ -1389,6 +1419,14 @@ impl SceneCache {
             typefaces,
             images,
         })
+    }
+}
+
+impl SceneCache {
+    /// A map plot was built without its streets because the data couldn't be
+    /// fetched; building again later may succeed.
+    pub fn is_missing_map(&self) -> bool {
+        self.charts.values().any(|c| c.missing_map)
     }
 }
 
@@ -2381,6 +2419,40 @@ mod tests {
                 "bar {slot} corner unpainted"
             );
         }
+    }
+
+    /// A follow camera keeps the rider badge in one place while the map moves,
+    /// and its edge badges stay inside the export crop.
+    #[test]
+    fn follow_camera_pins_the_rider_and_moves_the_map() {
+        use crate::activity::Activity;
+
+        let t = Template::from_value(serde_json::json!({
+            "scene": { "width": 400, "height": 300, "fps": 1 },
+            "elements": [{
+                "type": "plot", "id": "map", "value": "course",
+                "x": 50, "y": 50, "width": 300, "height": 200, "color": "#00ff00",
+                "line": { "width": 8 },
+                "follow": { "ahead": 200, "badge_size": 20, "badge_color": "#0000ff" }
+            }]
+        }))
+        .unwrap();
+        let activity = Activity::synthetic(120)
+            .sample_for_scene(&t.scene, true)
+            .unwrap();
+        let cache = super::SceneCache::build(&activity, &t, "", &[]).unwrap();
+        let frame = |i| super::render_frame(i, &cache, &activity, &t, None, None);
+        let at = |px: &[u8], x: usize, y: usize| px[(y * 400 + x) * 4..][..4].to_vec();
+
+        let (a, b) = (frame(20), frame(60));
+        // Badge rim, left of the arrow: center x, 78% down the panel.
+        for px in [&a, &b] {
+            assert_eq!(at(px, 200 - 8, 50 + 156), vec![255, 0, 0, 255]);
+        }
+        assert_ne!(a, b);
+
+        let crop = super::compute_crop_rect(&activity, &t, "", None).unwrap();
+        assert!(crop.x <= 30 && crop.y <= 30, "{crop:?}");
     }
 
     /// End-to-end `color_by`: banded elevation fill, banded line plot, and a

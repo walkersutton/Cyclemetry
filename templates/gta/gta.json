@@ -468,105 +468,58 @@
       "id": "map-route",
       "value": "course",
       "x": 120,
-      "y": 1450,
-      "width": 700,
-      "height": 560,
-      "color": "$pink",
-      "margin": 0.14,
+      "y": 1530,
+      "width": 840,
+      "height": 470,
+      "color": "$route",
       "scope": "activity",
       "line": {
-        "width": 12
+        "width": 22
+      },
+      "follow": {
+        "ahead": 380,
+        "pitch": 45,
+        "anchor_y": 0.78,
+        "badge_size": 54,
+        "badge_color": "$badge",
+        "badge_icon_color": "#ffffff",
+        "destination_color": "$pink"
       },
       "basemap": {
+        "opacity": 0.8,
         "land": "$land",
         "water": "$water",
         "park": "$park",
         "road": "$road",
-        "major_road": "$road_major",
-        "highway": "$highway",
-        "road_width": 6,
-        "radius": 44,
+        "road_width": 20,
+        "road_edge": "$road_edge",
+        "road_edge_width": 3,
+        "building": "$building",
+        "building_side": "$building_side",
+        "building_height": 6,
+        "radius": 40,
+        "border_color": "#ffffff80",
+        "border_width": 4,
         "attribution_size": 18,
         "attribution_font": "BigShouldersDisplay-Bold.ttf",
-        "attribution_color": "#ffffffa6"
+        "attribution_color": "#1b1b1da6"
       }
-    },
-    {
-      "type": "plot",
-      "id": "map-trail",
-      "value": "course",
-      "x": 120,
-      "y": 1450,
-      "width": 700,
-      "height": 560,
-      "color": "$road",
-      "margin": 0.14,
-      "scope": "activity",
-      "line": {
-        "width": 14,
-        "past_opacity": 1,
-        "future_opacity": 0
-      },
-      "point": {
-        "color": "#ffffff",
-        "edge_color": "#0b0716",
-        "edge_width": 9,
-        "weight": 900
-      }
-    },
-    {
-      "type": "rect",
-      "id": "map-frame",
-      "x": 120,
-      "y": 1450,
-      "width": 700,
-      "height": 560,
-      "color": "#000000",
-      "fill_opacity": 0,
-      "border_color": "#ffffff",
-      "border_width": 4,
-      "border_opacity": 0.35,
-      "radius": 44
-    },
-    {
-      "type": "rect",
-      "id": "waypoint-diamond",
-      "x": 132,
-      "y": 1382,
-      "width": 26,
-      "height": 26,
-      "color": "$pink",
-      "rotation": 45
-    },
-    {
-      "type": "value",
-      "id": "value-to-go-shadow",
-      "value": "distance",
-      "x": 181,
-      "y": 1398,
-      "font": "PassionOne-Black.ttf",
-      "font_size": 64,
-      "color": "$shade",
-      "decimal_rounding": 2,
-      "tabular_figures": true,
-      "suffix_mode": "auto",
-      "distance_reference": "overlay_end",
-      "vertical_align": "middle",
-      "opacity": 0.75
     },
     {
       "type": "value",
       "id": "value-to-go",
       "value": "distance",
-      "x": 178,
-      "y": 1395,
-      "font": "PassionOne-Black.ttf",
-      "font_size": 64,
+      "x": 152,
+      "y": 1590,
+      "font": "Arial.ttf",
+      "font_size": 50,
       "color": "$text",
+      "outline_color": "#000000",
+      "outline_width": 4,
       "decimal_rounding": 2,
       "tabular_figures": true,
       "suffix_mode": "auto",
-      "distance_reference": "overlay_end",
+      "distance_reference": "activity_end",
       "vertical_align": "middle"
     },
     {
@@ -588,7 +541,7 @@
       "type": "value",
       "id": "value-temp",
       "value": "temperature",
-      "x": 812,
+      "x": 952,
       "y": 2072,
       "font_size": 40,
       "letter_spacing": 2,
@@ -712,12 +665,15 @@
       "text": "#ffffff",
       "muted": "#ffffffb3",
       "shade": "#0b0716",
-      "land": "#2b303b",
-      "water": "#2d5d8a",
-      "park": "#2d4a39",
-      "road": "#596071",
-      "road_major": "#9aa1b1",
-      "highway": "#c4c9d4"
+      "route": "#2fe3c8",
+      "land": "#c9c5c5",
+      "water": "#7db7c7",
+      "park": "#9dbd9c",
+      "road": "#f1e9d6",
+      "road_edge": "#b5afa8",
+      "building": "#bdb8c6",
+      "building_side": "#a099ae",
+      "badge": "#1b1b1d"
     },
     "editor": {
       "groups": [
@@ -797,19 +753,9 @@
           "name": "minimap",
           "element_ids": [
             "map-route",
-            "map-trail",
-            "map-frame"
+            "value-to-go"
           ],
           "composite": true
-        },
-        {
-          "id": "group-waypoint",
-          "name": "distance to go",
-          "element_ids": [
-            "waypoint-diamond",
-            "value-to-go-shadow",
-            "value-to-go"
-          ]
         },
         {
           "id": "group-world",
