@@ -3,6 +3,7 @@ export default {
     title: "Home",
     theme: {
       layout: "full",
+      sidebar: false,
       toc: false,
       breadcrumb: false,
       copyPage: false,
