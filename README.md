@@ -19,7 +19,7 @@
 
 ## What it does
 
-Cyclemetry reads a GPX file and renders cycling metrics — **speed, power, heart rate, elevation, cadence, gradient, and live map position** — directly into your video as a customizable overlay. The output is a standalone video file ready to upload to YouTube.
+Cyclemetry reads a GPX, FIT, or TCX ride file and renders cycling metrics — **speed, power, heart rate, elevation, cadence, gradient, and live map position** — directly into your video as a customizable overlay. Export a transparent overlay (ProRes 4444 or QuickTime Animation) for your editor, or a finished H.264 video with the overlay burned onto your footage.
 
 **Key details:**
 
