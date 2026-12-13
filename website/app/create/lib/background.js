@@ -70,6 +70,8 @@ export function drawCover(ctx, source, srcW, srcH, w, h) {
   }
 }
 
+const SHADOW_BLUR = 28 / 1920
+
 /** Paint background + overlay into `ctx` for one frame. A null overlay draws bare footage. */
 export function compositeFrame(ctx, w, h, background, videoSample, overlayCanvas) {
   ctx.clearRect(0, 0, w, h)
@@ -81,5 +83,12 @@ export function compositeFrame(ctx, w, h, background, videoSample, overlayCanvas
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, w, h)
   }
-  if (overlayCanvas) ctx.drawImage(overlayCanvas, 0, 0)
+  if (!overlayCanvas) return
+  // A soft shadow keeps thin lines and white type readable on bright footage
+  // without putting a card behind them. Sizes follow the output's height.
+  ctx.save()
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)'
+  ctx.shadowBlur = h * SHADOW_BLUR
+  ctx.drawImage(overlayCanvas, 0, 0)
+  ctx.restore()
 }

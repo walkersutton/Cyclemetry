@@ -14,8 +14,8 @@ import {
   compositeFrame,
   MAX_CLIP_SECONDS,
 } from './lib/background'
-import { exportMp4, ExportCanceled } from './lib/exportVideo'
-import { exportPng } from './lib/exportStill'
+import { exportVideo, ExportCanceled, VIDEO_FORMATS } from './lib/exportVideo'
+import { exportStill, STILL_FORMATS } from './lib/exportStill'
 import Dock from './Dock'
 import RideTile from './RideTile'
 import Sheet, { PHONE, WIDE } from './Sheet'
@@ -27,7 +27,7 @@ import {
 } from './lib/timeline'
 
 // The overlay pipeline (same Rust/Skia engine as the desktop app) runs in wasm;
-// the background clip is decoded and the finished mp4 encoded with WebCodecs.
+// the background clip is decoded and the finished video encoded with WebCodecs.
 // Nothing leaves the device.
 //
 // Nothing is rendered until a ride is loaded: before that the page is a template
@@ -36,11 +36,18 @@ import {
 
 const MANIFEST_URL = '/create/manifest.json'
 
-/** Templates are authored at 4K; render the web export at 1080 on the long edge. */
-const MAX_EDGE = 1920
+/**
+ * Output widths on offer. Templates are authored at 4K and scale down to these.
+ * 4K itself stays with the desktop app: in wasm it's too slow to be worth it.
+ */
+const OUTPUT_WIDTHS = [720, 1080, 1440]
+const OUTPUT_FPS = [24, 25, 30, 50, 60]
 
-function outputSize({ width, height }) {
-  const scale = MAX_EDGE / Math.max(width, height)
+/** The preview always renders at this, whatever the export is set to. */
+const PREVIEW_WIDTH = 1080
+
+function outputSize({ width, height }, outWidth = PREVIEW_WIDTH) {
+  const scale = outWidth / width
   const even = (n) => Math.round((n * scale) / 2) * 2 // odd dimensions break encoders
   return { width: even(width), height: even(height) }
 }
@@ -92,6 +99,11 @@ function formatTime(seconds) {
 function ownsKey(el, key) {
   const fields = 'input, textarea, select, [contenteditable="true"]'
   return !!el?.closest?.(key === ' ' ? `${fields}, button, a` : fields)
+}
+
+/** Let React paint first: rebuilding the scene blocks the page for a moment. */
+function nextPaint() {
+  return new Promise((resolve) => setTimeout(resolve, 50))
 }
 
 function formatSize(bytes) {
@@ -171,6 +183,17 @@ function UploadTile({ label, hint, accept, file, onPick, onClear, disabled, open
 }
 
 /**
+ * How far off the playhead's centre a press landed, when it landed close enough
+ * to mean "grab this". Keeping that distance stops the playhead jumping to the
+ * finger; anywhere else on the bar the answer is 0 and it goes where you pressed.
+ */
+function grabOffset(e, head) {
+  const rect = head.getBoundingClientRect()
+  const dx = e.clientX - (rect.left + rect.width / 2)
+  return Math.abs(dx) <= (e.pointerType === 'touch' ? 22 : 8) ? dx : 0
+}
+
+/**
  * One track for the whole clip, with the overlay's animation window drawn on it:
  * drag either handle to retime the ends, drag the window itself to slide it. The
  * playhead rides the same track, so there is a single place to read the timing.
@@ -184,7 +207,6 @@ function RangeBar({
   end,
   minLength,
   maxLength,
-  lockStart,
   disabled,
   headRef,
   onChange,
@@ -203,11 +225,11 @@ function RangeBar({
   }
 
   function begin(e, handle) {
-    if (disabled) return
+    if (disabled || dragRef.current) return // a second finger can't take over
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     const anchor = handle === 'end' ? end : start
-    dragRef.current = { handle, grab: timeAt(e.clientX) - anchor }
+    dragRef.current = { id: e.pointerId, handle, grab: timeAt(e.clientX) - anchor }
     setGrabbed(handle)
   }
 
@@ -216,7 +238,7 @@ function RangeBar({
   // duration by a rounding step and force a wasm rebuild.
   function move(e) {
     const drag = dragRef.current
-    if (!drag) return
+    if (drag?.id !== e.pointerId) return
     const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi)
     const t = Math.round((timeAt(e.clientX) - drag.grab) * 10) / 10 // 0.1s grid
     const length = end - start
@@ -233,7 +255,8 @@ function RangeBar({
     }
   }
 
-  function release() {
+  function release(e) {
+    if (dragRef.current?.id !== e.pointerId) return
     dragRef.current = null
     setGrabbed(null)
   }
@@ -245,18 +268,21 @@ function RangeBar({
     onPointerCancel: release,
   })
 
-  // The scrub strip jumps to wherever it's pressed, then tracks the pointer —
-  // no grab offset, since the playhead is a hairline you aim at, not a knob.
+  // The scrub strip jumps to wherever it's pressed, unless that's the playhead
+  // itself, then tracks the pointer.
   const seekBand = {
     onPointerDown: (e) => {
-      if (disabled) return
+      if (disabled || dragRef.current) return
       e.preventDefault()
       e.currentTarget.setPointerCapture(e.pointerId)
-      dragRef.current = { handle: 'seek' }
-      onSeek(timeAt(e.clientX))
+      const offset = grabOffset(e, headRef.current)
+      dragRef.current = { id: e.pointerId, offset }
+      setGrabbed('seek')
+      onSeek(timeAt(e.clientX - offset))
     },
     onPointerMove: (e) => {
-      if (dragRef.current?.handle === 'seek') onSeek(timeAt(e.clientX))
+      const drag = dragRef.current
+      if (drag?.id === e.pointerId) onSeek(timeAt(e.clientX - drag.offset))
     },
     onPointerUp: release,
     onPointerCancel: release,
@@ -266,22 +292,24 @@ function RangeBar({
     <div className={`scrub${disabled ? ' scrub-off' : ''}`}>
       <div ref={trackRef} className="scrub-track">
         <div className="scrub-seek" {...seekBand} />
-        <span ref={headRef} className="scrub-head" aria-hidden="true" />
+        <span
+          ref={headRef}
+          className={`scrub-head${grabbed === 'seek' ? ' scrub-live' : ''}`}
+          aria-hidden="true"
+        />
         <div
           className={`scrub-window${grabbed === 'window' ? ' scrub-live' : ''}`}
           style={{ left: pct(start), width: pct(end - start) }}
           {...grip('window')}
         />
-        {!lockStart && (
-          <div
-            className={`scrub-grip${grabbed === 'start' ? ' scrub-live' : ''}`}
-            style={{ left: pct(start) }}
-            role="slider"
-            aria-label="Overlay start"
-            aria-valuenow={Number(start.toFixed(1))}
-            {...grip('start')}
-          />
-        )}
+        <div
+          className={`scrub-grip${grabbed === 'start' ? ' scrub-live' : ''}`}
+          style={{ left: pct(start) }}
+          role="slider"
+          aria-label="Overlay start"
+          aria-valuenow={Number(start.toFixed(1))}
+          {...grip('start')}
+        />
         <div
           className={`scrub-grip${grabbed === 'end' ? ' scrub-live' : ''}`}
           style={{ left: pct(end) }}
@@ -290,6 +318,204 @@ function RangeBar({
           aria-valuenow={Number(end.toFixed(1))}
           {...grip('end')}
         />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The timeline when there's no clip: the export is the overlay and nothing else,
+ * so the bar only plays and scrubs. How long it runs is set by LengthField.
+ */
+function SeekBar({ domain, value, disabled, headRef, onSeek }) {
+  const trackRef = useRef(null)
+  const dragRef = useRef(null) // { id, offset } of the finger holding the playhead
+  const [held, setHeld] = useState(false)
+
+  function seek(e) {
+    const rect = trackRef.current.getBoundingClientRect()
+    const t = ((e.clientX - dragRef.current.offset - rect.left) / rect.width) * domain
+    onSeek(Math.min(Math.max(t, 0), domain))
+  }
+
+  function release(e) {
+    if (dragRef.current?.id !== e.pointerId) return
+    dragRef.current = null
+    setHeld(false)
+  }
+
+  return (
+    <div
+      className={`scrub scrub-plain${disabled ? ' scrub-off' : ''}`}
+      role="slider"
+      aria-label="Playhead"
+      aria-valuemin={0}
+      aria-valuemax={Number(domain.toFixed(1))}
+      aria-valuenow={Number(value.toFixed(1))}
+      onPointerDown={(e) => {
+        if (disabled || dragRef.current) return
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        dragRef.current = { id: e.pointerId, offset: grabOffset(e, headRef.current) }
+        setHeld(true)
+        seek(e)
+      }}
+      onPointerMove={(e) => dragRef.current?.id === e.pointerId && seek(e)}
+      onPointerUp={release}
+      onPointerCancel={release}
+    >
+      <div ref={trackRef} className="scrub-track">
+        <div className="scrub-fill" />
+        <span
+          ref={headRef}
+          className={`scrub-head${held ? ' scrub-live' : ''}`}
+          aria-hidden="true"
+        />
+      </div>
+    </div>
+  )
+}
+
+/** One of the export's settings: a native select, so phones get their own picker. */
+function OutputSelect({ label, value, options, onChange }) {
+  return (
+    <span className="out">
+      <span className="out-label phone-only" aria-hidden="true">
+        {label}
+      </span>
+      <select
+        className="out-select"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <svg className="out-caret" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+        <path d="m2 3.5 3 3 3-3" />
+      </svg>
+    </span>
+  )
+}
+
+/**
+ * The "i" beside the format menu: what each format is good for. Opens on hover
+ * with a mouse, or on a tap or key press; Esc or a tap elsewhere closes it. A
+ * native popover, so the side panel can't clip it.
+ */
+function FormatInfo({ formats }) {
+  const buttonRef = useRef(null)
+  const notesRef = useRef(null)
+
+  function place(e) {
+    if (e.newState !== 'open') return
+    const options = buttonRef.current.closest('.export').getBoundingClientRect()
+    const button = buttonRef.current.getBoundingClientRect()
+    const page = document.documentElement
+    notesRef.current.style.right = `${page.clientWidth - options.right}px`
+    notesRef.current.style.bottom = `${page.clientHeight - button.top + 8}px`
+  }
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="out-info"
+        aria-label="About these formats"
+        popoverTarget="format-notes"
+        popoverTargetAction="show"
+        onPointerEnter={(e) => e.pointerType === 'mouse' && notesRef.current.showPopover()}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && notesRef.current.hidePopover()}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 7.5v3.5M8 5v.01" />
+        </svg>
+      </button>
+      <div ref={notesRef} id="format-notes" className="out-notes" popover="auto" onBeforeToggle={place}>
+        <dl>
+          {Object.entries(formats).map(([id, { label, hint }]) => (
+            <div key={id}>
+              <dt>{label}</dt>
+              <dd>{hint}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </>
+  )
+}
+
+/** How long the export runs, in seconds: step it, or type a number. */
+function LengthField({ value, onChange, disabled }) {
+  const [draft, setDraft] = useState(null) // what's being typed; null when not editing
+
+  function commit() {
+    const typed = Number.parseFloat(draft)
+    setDraft(null)
+    if (!Number.isFinite(typed)) return
+    const next = clampOverlay(Math.round(typed * 10) / 10)
+    if (next !== value) onChange(next)
+  }
+
+  /** One whole second up or down, from whatever the field shows. */
+  function step(by) {
+    const typed = Number.parseFloat(draft)
+    const from = Number.isFinite(typed) ? clampOverlay(typed) : value
+    setDraft(null)
+    onChange(clampOverlay(by < 0 ? Math.ceil(from) - 1 : Math.floor(from) + 1))
+  }
+
+  const text = draft ?? String(Number(value.toFixed(1)))
+
+  return (
+    <div className="len">
+      <label className="len-label" htmlFor="export-length">
+        Length
+      </label>
+      <div className="len-field">
+        <button
+          type="button"
+          className="len-step"
+          aria-label="One second shorter"
+          disabled={disabled || value <= MIN_OVERLAY_SECONDS}
+          onClick={() => step(-1)}
+        >
+          −
+        </button>
+        <span className="len-value">
+          <input
+            id="export-length"
+            className="len-input"
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            disabled={disabled}
+            value={text}
+            style={{ '--chars': Math.max(text.length, 1) }}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => draft != null && commit()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+          <span>sec</span>
+        </span>
+        <button
+          type="button"
+          className="len-step"
+          aria-label="One second longer"
+          disabled={disabled || value >= MAX_OVERLAY_SECONDS}
+          onClick={() => step(1)}
+        >
+          +
+        </button>
       </div>
     </div>
   )
@@ -314,6 +540,7 @@ export default function CreateClient() {
   const gpxOpenRef = useRef(null) // opens the ride tile's file picker from the stage
   const bgOpenRef = useRef(null) // opens the background's file picker from the dock
   const domainRef = useRef(MAX_OVERLAY_SECONDS)
+  const lengthRef = useRef(null) // a length the user set; it outlives template changes
   const timelineRef = useRef(null)
   const lastOverlayRef = useRef(-1)
   const playRef = useRef({ raf: 0, startedAt: 0, lastIdx: -1, drawing: false })
@@ -328,6 +555,10 @@ export default function CreateClient() {
   const [revision, setRevision] = useState(0) // bumped when the ride or background changes
   const [playing, setPlaying] = useState(true)
   const [mode, setMode] = useState('video') // what Export produces: 'video' | 'still'
+  const [outWidth, setOutWidth] = useState(PREVIEW_WIDTH)
+  const [outFps, setOutFps] = useState(30)
+  const [videoFormat, setVideoFormat] = useState('mp4')
+  const [stillFormat, setStillFormat] = useState('png')
   const [headFrame, setHeadFrame] = useState(0) // the paused playhead; the frame a still exports
   const [gpxName, setGpxName] = useState(null)
   const [bgName, setBgName] = useState(null)
@@ -388,7 +619,11 @@ export default function CreateClient() {
     sample?.close()
 
     if (headRef.current) {
-      headRef.current.style.left = `${(i / tl.fps / domainRef.current) * 100}%`
+      // On the track, so the plain scrubber's fill can follow it too.
+      headRef.current.parentElement.style.setProperty(
+        '--head',
+        `${Math.min((i / tl.fps / domainRef.current) * 100, 100)}%`,
+      )
     }
     if (clockRef.current) clockRef.current.textContent = formatTime(i / tl.fps)
   }
@@ -427,11 +662,41 @@ export default function CreateClient() {
     return playing ? Math.max(playRef.current.lastIdx, 0) : headFrame
   }
 
-  /** Both ends of the overlay window come from the one scrub bar. */
+  /** No clip: the overlay is the whole export, so its length is the export's. */
+  function setLength(length) {
+    lengthRef.current = length
+    setResult(null)
+    setRange(0, length)
+  }
+
+  /** With a clip loaded, both ends of the overlay window come from the scrub bar. */
   function setRange(start, length) {
     setStartSeconds(start)
     setOverlaySeconds(length)
     rewind()
+  }
+
+  /** Build the wasm scene; with no size or rate given, the preview's. */
+  function buildScene(ride, { width, fps } = {}) {
+    const out = outputSize(template, width)
+    const text = retimeTemplate(baseTemplateRef.current, overlaySeconds, fps)
+    return initSession(modRef.current, text, ride.path, out.width, out.height)
+  }
+
+  /**
+   * Run an export at the chosen size and rate. The engine holds one scene at a
+   * time, so when those differ from the preview's, the preview's scene is swapped
+   * out for the export and put back after.
+   */
+  async function withOutputScene({ fps }, run) {
+    if (outWidth === session.width && fps === session.fps) return run(timeline)
+    try {
+      const built = buildScene(rideRef.current, { width: outWidth, fps })
+      return await run(buildTimeline(built, clipSeconds, startSeconds))
+    } finally {
+      buildScene(rideRef.current)
+      lastOverlayRef.current = -1
+    }
   }
 
   // Rebuild the wasm scene whenever the ride, the background, or the overlay's
@@ -448,15 +713,7 @@ export default function CreateClient() {
       setStatus('Building your overlay…')
       setBusy(true)
       try {
-        const out = outputSize(template)
-        const retimed = retimeTemplate(baseTemplateRef.current, overlaySeconds)
-        const built = initSession(
-          modRef.current,
-          retimed,
-          ride.path,
-          out.width,
-          out.height,
-        )
+        const built = buildScene(ride)
         rideRef.current = ride
         pendingRideRef.current = null
         setGpxName(ride.name)
@@ -479,15 +736,17 @@ export default function CreateClient() {
   }, [revision, overlaySeconds])
 
   // Pull the chosen template's JSON and fonts into the wasm filesystem. Changing
-  // template resets the overlay's length to whatever that template wants (or to
-  // the clip, when there is one) and rebuilds the scene if a ride is loaded.
+  // template resets the overlay's length to the clip when there is one, else to
+  // what the user set, else to whatever that template wants, and rebuilds the
+  // scene if a ride is loaded.
   useEffect(() => {
     if (!engineReady || !templateId) return
     const picked = templates.find((t) => t.id === templateId)
     let stale = false
 
     ;(async () => {
-      setStatus('Loading template…')
+      // The first template is part of starting up, so the label holds steady.
+      if (bootedRef.current) setStatus('Loading template…')
       setBusy(true)
       try {
         const [templateText, ...fonts] = await Promise.all([
@@ -513,7 +772,9 @@ export default function CreateClient() {
         setResult(null)
         setStartSeconds(0)
         setOverlaySeconds(
-          clipSeconds ? clampOverlay(clipSeconds, clipSeconds) : templateSeconds(templateText),
+          clipSeconds
+            ? clampOverlay(clipSeconds, clipSeconds)
+            : (lengthRef.current ?? templateSeconds(templateText)),
         )
         setRevision((r) => r + 1)
       } catch (e) {
@@ -576,7 +837,6 @@ export default function CreateClient() {
   useEffect(() => {
     ;(async () => {
       try {
-        setStatus('Loading templates…')
         const [mod, manifest] = await Promise.all([
           loadEngine(),
           fetch(MANIFEST_URL).then((r) => {
@@ -685,8 +945,16 @@ export default function CreateClient() {
     setTrimmedFrom(null)
     setClipSeconds(null)
     setStartSeconds(0)
-    if (baseTemplateRef.current) setOverlaySeconds(templateSeconds(baseTemplateRef.current))
+    if (baseTemplateRef.current) {
+      setOverlaySeconds(lengthRef.current ?? templateSeconds(baseTemplateRef.current))
+    }
     setRevision((r) => r + 1)
+  }
+
+  /** A changed setting outdates the last export, so its Save again goes. */
+  function changeOutput(set, value) {
+    set(value)
+    setResult(null)
   }
 
   function save(blob, name) {
@@ -705,13 +973,18 @@ export default function CreateClient() {
     setError(null)
     setResult(null)
     try {
-      const blob = await exportPng({
-        mod: modRef.current,
-        timeline,
-        background: backgroundRef.current,
-        frame: headFrame,
-      })
-      save(blob, 'cyclemetry.png')
+      await nextPaint()
+      // Same frame rate as the preview, so the playhead's frame is the export's.
+      const blob = await withOutputScene({ fps: session.fps }, (tl) =>
+        exportStill({
+          mod: modRef.current,
+          format: stillFormat,
+          timeline: tl,
+          background: backgroundRef.current,
+          frame: headFrame,
+        }),
+      )
+      save(blob, `cyclemetry.${stillFormat}`)
     } catch (e) {
       setError(String(e?.message ?? e))
     } finally {
@@ -726,14 +999,18 @@ export default function CreateClient() {
     setError(null)
     setResult(null)
     try {
-      const blob = await exportMp4({
-        mod: modRef.current,
-        timeline,
-        background: backgroundRef.current,
-        onProgress: setProgress,
-        shouldCancel: () => cancelRef.current,
-      })
-      save(blob, 'cyclemetry.mp4')
+      await nextPaint()
+      const blob = await withOutputScene({ fps: outFps }, (tl) =>
+        exportVideo({
+          mod: modRef.current,
+          format: videoFormat,
+          timeline: tl,
+          background: backgroundRef.current,
+          onProgress: setProgress,
+          shouldCancel: () => cancelRef.current,
+        }),
+      )
+      save(blob, `cyclemetry.${videoFormat}`)
     } catch (e) {
       if (!(e instanceof ExportCanceled)) setError(String(e?.message ?? e))
     } finally {
@@ -844,7 +1121,7 @@ export default function CreateClient() {
     : '9 / 16'
   const seconds = timeline ? timeline.seconds : 0
   const overlayEnd = (startSeconds ?? 0) + (overlaySeconds ?? 0)
-  const domain = clipSeconds ?? MAX_OVERLAY_SECONDS
+  const domain = clipSeconds ?? (seconds || MAX_OVERLAY_SECONDS)
   domainRef.current = domain
   const headSeconds = timeline ? headFrame / timeline.fps : 0
 
@@ -859,11 +1136,11 @@ export default function CreateClient() {
 
       <header className="head">
         <a className="head-home" href="/" aria-label="Cyclemetry home">
-          <img src="/logo.png" alt="" width="24" height="24" />
+          <img src="/logo.svg" alt="" width="24" height="24" />
           <span className="head-brand wide-only">Cyclemetry</span>
         </a>
         <span className="head-sep wide-only" aria-hidden="true" />
-        <h1>Create</h1>
+        <h1>Overlay editor</h1>
         <span className="head-note wide-only">Runs on your device. Nothing is uploaded.</span>
         <a className="head-app" href="/install/">
           <span className="phone-only">Desktop app</span>
@@ -915,21 +1192,35 @@ export default function CreateClient() {
                 if (dropped && !busy) routeDrop(dropped)
               }}
             >
-              <span className="empty-glyph" aria-hidden="true">
-                ↑
+              {/* Busy and ready sit on top of each other so one fades into the
+                  other without the text jumping. The button's disabled state
+                  picks which one shows. */}
+              <span className="empty-swap" aria-hidden="true">
+                <span className="empty-loader when-busy">
+                  <svg viewBox="24 24 464 464">
+                    <path
+                      fill="#8A8A8A"
+                      d="M404.49 404.49A210 210 0 0 1 118.23 414.49L183.83 339.02A110 110 0 0 0 333.78 333.78Z"
+                    />
+                    <path
+                      fill="#DC143C"
+                      d="M97.51 393.77A210 210 0 0 1 404.49 107.51L333.78 178.22A110 110 0 0 0 172.98 328.17Z"
+                    />
+                  </svg>
+                </span>
+                <span className="empty-glyph when-ready">↑</span>
               </span>
-              <span className="empty-text">
-                {busy ? status : 'Add your activity'}
-                {!busy && (
-                  <>
-                    <span className="empty-sub wide-only">
-                      Drop a GPX, FIT, or TCX file anywhere, or click to choose
-                    </span>
-                    <span className="empty-sub phone-only">
-                      From a file or Intervals.icu. It stays on your device.
-                    </span>
-                  </>
-                )}
+              <span className="empty-swap">
+                <span className="empty-text when-busy">{status}</span>
+                <span className="empty-text when-ready">
+                  Add your activity
+                  <span className="empty-sub wide-only">
+                    Drop a GPX, FIT, or TCX file anywhere, or click to choose
+                  </span>
+                  <span className="empty-sub phone-only">
+                    From a file or Intervals.icu. It stays on your device.
+                  </span>
+                </span>
               </span>
             </button>
           )}
@@ -963,27 +1254,49 @@ export default function CreateClient() {
                   : 'Space to play · ← → step a frame'}
               </span>
             </div>
-            <RangeBar
-              domain={domain}
-              start={startSeconds}
-              end={Math.min(overlayEnd, domain)}
-              minLength={MIN_OVERLAY_SECONDS}
-              maxLength={Math.min(MAX_OVERLAY_SECONDS, domain)}
-              lockStart={clipSeconds == null}
-              disabled={exporting}
-              headRef={headRef}
-              onChange={setRange}
-              onSeek={seekTo}
-            />
-            <div className="timing-read">
-              <span>{startSeconds.toFixed(1)}s</span>
-              {mode === 'still' ? (
-                <span className="timing-len">still · {headSeconds.toFixed(1)}s</span>
-              ) : (
-                <span className="timing-len">overlay · {overlaySeconds.toFixed(1)}s</span>
-              )}
-              <span>{overlayEnd.toFixed(1)}s</span>
-            </div>
+            {clipSeconds != null ? (
+              <>
+                <RangeBar
+                  domain={domain}
+                  start={startSeconds}
+                  end={Math.min(overlayEnd, domain)}
+                  minLength={MIN_OVERLAY_SECONDS}
+                  maxLength={Math.min(MAX_OVERLAY_SECONDS, domain)}
+                  disabled={busy || exporting}
+                  headRef={headRef}
+                  onChange={setRange}
+                  onSeek={seekTo}
+                />
+                <div className="timing-read">
+                  <span>{startSeconds.toFixed(1)}s</span>
+                  {mode === 'still' ? (
+                    <span className="timing-len">still · {headSeconds.toFixed(1)}s</span>
+                  ) : (
+                    <span className="timing-len">overlay · {overlaySeconds.toFixed(1)}s</span>
+                  )}
+                  <span>{overlayEnd.toFixed(1)}s</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <SeekBar
+                  domain={domain}
+                  value={headSeconds}
+                  disabled={busy || exporting}
+                  headRef={headRef}
+                  onSeek={seekTo}
+                />
+                <div className="phone-only">
+                  <div className="timing-read">
+                    <span>0s</span>
+                    {mode === 'still' && (
+                      <span className="timing-len">still · {headSeconds.toFixed(1)}s</span>
+                    )}
+                    <span>{seconds.toFixed(1)}s</span>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1044,7 +1357,7 @@ export default function CreateClient() {
           onClose={() => closePanel('background')}
         >
           <UploadTile
-            label="Background photo or clip"
+            label="Photo or clip"
             hint={`Optional — clips up to ${MAX_CLIP_SECONDS}s`}
             accept="image/*,video/*"
             file={bgName}
@@ -1147,6 +1460,55 @@ export default function CreateClient() {
                 </button>
               </div>
 
+              {session && overlaySeconds != null && mode === 'video' &&
+                (clipSeconds == null ? (
+                  <LengthField value={overlaySeconds} onChange={setLength} />
+                ) : (
+                  <div className="len">
+                    <span className="len-label">
+                      Length<span className="phone-only"> · same as clip</span>
+                    </span>
+                    <span className="len-fixed">
+                      {seconds.toFixed(1)} sec<span className="wide-only">, same as your clip</span>
+                    </span>
+                  </div>
+                ))}
+
+              {session && (
+                <div className="outs">
+                  <OutputSelect
+                    label="Size"
+                    value={outWidth}
+                    options={OUTPUT_WIDTHS.map((w) => {
+                      const { width, height } = outputSize(template, w)
+                      return { value: w, label: `${width} × ${height}` }
+                    })}
+                    onChange={(v) => changeOutput(setOutWidth, Number(v))}
+                  />
+                  {mode === 'video' && (
+                    <OutputSelect
+                      label="Frame rate"
+                      value={outFps}
+                      options={OUTPUT_FPS.map((f) => ({ value: f, label: `${f} fps` }))}
+                      onChange={(v) => changeOutput(setOutFps, Number(v))}
+                    />
+                  )}
+                  <span className="out-noted">
+                    <OutputSelect
+                      label="Format"
+                      value={mode === 'still' ? stillFormat : videoFormat}
+                      options={Object.entries(
+                        mode === 'still' ? STILL_FORMATS : VIDEO_FORMATS,
+                      ).map(([value, { label }]) => ({ value, label }))}
+                      onChange={(v) =>
+                        changeOutput(mode === 'still' ? setStillFormat : setVideoFormat, v)
+                      }
+                    />
+                    <FormatInfo formats={mode === 'still' ? STILL_FORMATS : VIDEO_FORMATS} />
+                  </span>
+                </div>
+              )}
+
               <button
                 type="button"
                 className="btn"
@@ -1156,17 +1518,11 @@ export default function CreateClient() {
                 {!session
                   ? 'Export'
                   : mode === 'still'
-                    ? `Export PNG · ${headSeconds.toFixed(1)}s`
-                    : `Export mp4 · ${seconds.toFixed(1)}s`}
+                    ? `Export ${STILL_FORMATS[stillFormat].label} · ${headSeconds.toFixed(1)}s`
+                    : `Export ${VIDEO_FORMATS[videoFormat].label} · ${seconds.toFixed(1)}s`}
               </button>
 
               {!session && <p className="msg wide-only">Add an activity to export.</p>}
-              {session && timeline && (
-                <p className="export-meta wide-only">
-                  {timeline.width} × {timeline.height} · {timeline.fps} fps ·{' '}
-                  {mode === 'still' ? 'PNG' : 'mp4'}
-                </p>
-              )}
               {session && mode === 'still' && (
                 <p className="msg">
                   <span className="phone-only">Drag the playhead to pick the frame.</span>
@@ -1296,6 +1652,35 @@ const css = `
 }
 .empty-sub { color: #6F6F6F; font-size: 12px; font-weight: 400; }
 
+/* Busy fades out fast, ready settles in. Going back to busy waits a beat, so a
+   quick template switch never flashes the loader; the first paint doesn't wait. */
+.empty-swap { display: grid; justify-items: center; }
+.empty-swap > * {
+  grid-area: 1 / 1;
+  transition: opacity 250ms ease-out, transform 250ms ease-out, visibility 250ms;
+}
+.empty:not(:disabled) .when-busy,
+.empty:disabled .when-ready {
+  opacity: 0;
+  visibility: hidden;
+  transition-duration: 150ms;
+}
+.empty:not(:disabled) .empty-loader,
+.empty:disabled .empty-glyph { transform: scale(0.92); }
+.empty:disabled .empty-swap > * { transition-delay: 150ms; }
+
+/* The logo's gauge, spinning. The turn is on the svg box rather than its paths,
+   so the compositor runs it and it stays smooth while the engine compiles. */
+.empty-loader { width: 44px; height: 44px; }
+.empty-loader svg { display: block; width: 100%; height: 100%; animation: empty-spin 800ms linear infinite; }
+.empty:not(:disabled) .empty-loader svg { animation-play-state: paused; }
+@keyframes empty-spin { to { transform: rotate(360deg); } }
+@keyframes empty-pulse { 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .empty-loader svg { animation: empty-pulse 1600ms ease-in-out infinite; }
+  .empty .empty-loader, .empty .empty-glyph { transform: none; }
+}
+
 .card {
   display: flex;
   align-items: center;
@@ -1407,7 +1792,7 @@ const css = `
 .scrub-head {
   position: absolute;
   top: -18px;
-  left: 0;
+  left: var(--head, 0%);
   width: 2px;
   height: 24px;
   border-radius: 1px;
@@ -1427,7 +1812,16 @@ const css = `
   border-radius: 50%;
   background: #FAFAFA;
   box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
+.scrub-head.scrub-live::after { transform: translateX(-50%) scale(1.2); }
+/* No clip: one plain scrubber, pressable anywhere along its height. */
+.scrub-plain { padding: 19px 0; cursor: pointer; }
+.scrub-plain + .phone-only { margin-top: -12px; }
+.scrub-plain .scrub-fill { width: var(--head, 0%); height: 100%; border-radius: 3px; background: #A7A7A7; }
+.scrub-plain .scrub-head { top: 50%; width: 0; height: 0; }
+.scrub-plain .scrub-head::after { top: 0; width: 14px; height: 14px; transform: translate(-50%, -50%); }
+.scrub-plain .scrub-head.scrub-live::after { transform: translate(-50%, -50%) scale(1.2); }
 .timing-read {
   display: flex;
   justify-content: space-between;
@@ -1490,10 +1884,47 @@ const css = `
   flex: none;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #242424;
+  background: #333333;
   color: #FAFAFA;
   font-size: 13px;
   font-weight: 500;
+  transition: background 150ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) { .tile-hit:hover:not(:disabled) .tile-cta { background: #3D3D3D; } }
+
+/* Where a ride comes from. The file button is crimson until there's a ride;
+   then Export takes over as the one crimson button on the page. */
+.tile-now { display: flex; align-items: center; gap: 8px; padding: 12px 14px 2px; }
+.tile-now .tile-label { min-width: 0; }
+.tile-check { flex: none; fill: none; stroke: #22C55E; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sources { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #333333;
+  color: #FAFAFA;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease-out;
+}
+.source:disabled { cursor: not-allowed; }
+.source .tile-label { font-weight: 500; }
+.source .tile-hint { color: #A7A7A7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-icon { flex: none; width: 24px; height: 24px; border-radius: 6px; }
+svg.source-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.source-main { background: #DC143C; }
+.source-main .tile-hint { color: rgba(255,255,255,0.85); }
+.source-open { box-shadow: inset 0 0 0 1px #A7A7A7; }
+@media (hover: hover) and (pointer: fine) {
+  .source:hover:not(:disabled) { background: #3D3D3D; }
+  .source-main:hover:not(:disabled) { background: #F04060; }
 }
 .tile-clear {
   display: block;
@@ -1510,7 +1941,7 @@ const css = `
 }
 @media (hover: hover) and (pointer: fine) { .tile-clear:hover { color: #A7A7A7; } }
 
-/* The ride tile's panels: where from, then Intervals.icu's key form and rides. */
+/* Intervals.icu, under the sources: the key form, then the rides. */
 .icu-body { display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 16px; }
 .icu-row { display: flex; gap: 8px; }
 .icu-input {
@@ -1527,8 +1958,13 @@ const css = `
 }
 .icu-input::placeholder { color: #A7A7A7; }
 .icu-input:focus { box-shadow: 0 0 0 1px #A7A7A7; }
-.icu-connect { background: #242424; color: #FAFAFA; }
-.icu-connect:disabled { color: #6F6F6F; cursor: not-allowed; }
+.icu-row .icu-connect { background: #333333; color: #FAFAFA; font-weight: 500; }
+.icu-row .icu-connect-main { background: #DC143C; }
+.icu-row .icu-connect:disabled { background: #242424; color: #6F6F6F; cursor: not-allowed; }
+@media (hover: hover) and (pointer: fine) {
+  .icu-row .icu-connect:hover:not(:disabled) { background: #3D3D3D; }
+  .icu-row .icu-connect-main:hover:not(:disabled) { background: #F04060; }
+}
 .icu-list {
   max-height: 320px;
   overflow-y: auto;
@@ -1550,22 +1986,52 @@ const css = `
 .icu-ride:disabled { cursor: not-allowed; opacity: 0.5; }
 .icu-ride .tile-label { max-width: 100%; }
 .icu-note { padding: 12px 16px; }
+.icu-more {
+  display: block;
+  width: calc(100% - 24px);
+  min-height: 36px;
+  margin: 6px 12px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #242424;
+  color: #FAFAFA;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 150ms ease-out, transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* 6px here + 10px in the buttons lines their text up with the rides above. */
 .icu-foot {
   display: flex;
-  justify-content: space-between;
+  gap: 8px;
+  padding: 6px;
   border-top: 1px solid rgba(255,255,255,0.06);
 }
 .icu-link {
-  padding: 12px 16px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 0;
+  border-radius: 6px;
   background: none;
   color: #A7A7A7;
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 150ms ease-out, color 150ms ease-out, transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-@media (hover: hover) and (pointer: fine) { .icu-link:hover:not(:disabled) { color: #FAFAFA; } }
-.icu-link:disabled { cursor: not-allowed; opacity: 0.5; }
+@media (hover: hover) and (pointer: fine) {
+  .icu-more:hover:not(:disabled) { background: #333333; }
+  .icu-link:hover:not(:disabled) { background: #242424; color: #FAFAFA; }
+}
+.icu-more:disabled, .icu-link:disabled { cursor: not-allowed; opacity: 0.5; }
+@media (prefers-reduced-motion: no-preference) {
+  .icu-more:active:not(:disabled), .icu-link:active:not(:disabled) { transform: scale(0.97); }
+}
 .icu-disconnect { margin-left: auto; }
+.icu-refresh { display: flex; align-items: center; gap: 6px; }
+.icu-refresh svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.icu-spin { animation: empty-spin 800ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .icu-spin { animation: empty-pulse 1600ms ease-in-out infinite; } }
 
 .btn {
   min-height: 52px;
@@ -1619,8 +2085,132 @@ const css = `
 .seg-on { background: #242424; color: #FAFAFA; }
 
 .export { display: flex; flex-direction: column; gap: 8px; }
+
+/* How long the export runs. */
+.len { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 2px 0 4px; }
+.len-label { font-size: 13px; font-weight: 500; color: #A7A7A7; }
+.len-fixed { font-size: 13px; color: #A7A7A7; font-variant-numeric: tabular-nums; }
+.len-field { display: flex; align-items: center; gap: 4px; }
+.len-step {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: #333333;
+  color: #FAFAFA;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 150ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) { .len-step:hover:not(:disabled) { background: #3D3D3D; } }
+.len-step:disabled { background: #242424; color: #6F6F6F; cursor: not-allowed; }
+.len-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px 0 4px;
+  border-radius: 6px;
+  background: #1C1C1C;
+  color: #A7A7A7;
+  font-size: 12px;
+}
+.len-value:focus-within { box-shadow: 0 0 0 1px #A7A7A7; }
+.len-input {
+  width: 44px;
+  border: 0;
+  background: none;
+  color: #FAFAFA;
+  font-family: var(--font-mono);
+  font-size: 16px; /* under 16px, iOS zooms the page on focus */
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
 .bar { height: 6px; border-radius: 3px; background: #242424; overflow: hidden; }
 .bar-fill { height: 100%; background: #DC143C; transition: width 150ms ease-out; }
+/* Size, frame rate, format. */
+.outs { display: flex; gap: 4px; }
+.out { position: relative; flex: 1 1 auto; min-width: 0; }
+.out-noted { display: flex; flex: 1 1 auto; gap: 4px; min-width: 0; }
+.out-select {
+  appearance: none;
+  width: 100%;
+  height: 36px;
+  padding: 0 18px 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: #333333;
+  color: #FAFAFA;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 150ms ease-out;
+}
+.out-select:focus-visible { outline: 1px solid #A7A7A7; outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .out-select:hover { background: #3D3D3D; } }
+.out-select option { background: #242424; color: #FAFAFA; }
+.out-info {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 36px;
+  margin: 0 -4px; /* the icon sits flush with the row; only its hit area spills over */
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #A7A7A7;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+.out-info:focus-visible { outline: 1px solid #A7A7A7; }
+.out-info[aria-expanded='true'], .out-info:has(+ :popover-open) { color: #FAFAFA; }
+.out-info svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.out-notes {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(288px, calc(100vw - 24px));
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 10px;
+  background: #242424;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  color: #A7A7A7;
+  font-size: 13px;
+  line-height: 18px;
+  opacity: 0;
+  transform: scale(0.97);
+  transform-origin: calc(100% - 8px) 100%;
+  transition: opacity 125ms cubic-bezier(0.23, 1, 0.32, 1), transform 125ms cubic-bezier(0.23, 1, 0.32, 1),
+    display 125ms allow-discrete, overlay 125ms allow-discrete;
+}
+.out-notes:popover-open { opacity: 1; transform: none; }
+@starting-style { .out-notes:popover-open { opacity: 0; transform: scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { .out-notes { transform: none; } }
+.out-notes dl { display: grid; gap: 10px; margin: 0; }
+.out-notes dl > div { display: grid; grid-template-columns: 44px 1fr; gap: 8px; }
+.out-notes dt { color: #FAFAFA; font-weight: 500; }
+.out-notes dd { margin: 0; }
+.out-caret {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  fill: none;
+  stroke: #A7A7A7;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
 .export-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 .create button { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -1644,7 +2234,7 @@ const css = `
 .sheet { display: contents; }
 .panel { display: flex; flex-direction: column; gap: 8px; }
 .panel-export:empty { display: none; }
-.phone-only, .dock, .sheet-scrim, .sources-closed { display: none; }
+.phone-only, .dock, .sheet-scrim { display: none; }
 
 /* Phones: an app screen instead of a page. The site nav goes, the preview takes
    whatever height is left, and the dock opens one tool at a time. Pickers slide
@@ -1751,7 +2341,6 @@ const css = `
   .sheet .icu-note { padding: 12px 16px; }
 
   .panel-ride .tile { overflow: hidden; }
-  .panel-ride .tile-hit { display: none; }
   .panel-ride .icu-list { border-top: 0; }
   .sheet-back {
     display: block;
@@ -1764,11 +2353,67 @@ const css = `
     cursor: pointer;
   }
   .icu-ride { min-height: 60px; justify-content: center; }
+  .icu-more, .icu-link { min-height: 44px; }
   .sheet-scroll { max-height: 50dvh; overscroll-behavior: contain; touch-action: pan-y; }
-  .sources-closed { display: block; }
-  .source { position: relative; min-height: 68px; padding-right: 40px; }
-  .source + .source { border-top: 1px solid rgba(255,255,255,0.06); }
-  .source::after { content: '›'; position: absolute; right: 16px; top: 50%; color: #6F6F6F; font-size: 20px; line-height: 0; }
+  .source { min-height: 64px; }
+  .sources-away { display: none; }
+
+  /* Export options: labelled tiles, two across, each one big target. */
+  .export { --tile: 60px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px; }
+  .export > * { grid-column: 1 / -1; }
+  .export > .seg, .outs > :last-child { margin-bottom: 4px; }
+  .export > .len { grid-column: auto; }
+  .outs { display: contents; }
+  .out-select, .len { height: var(--tile); border-radius: 10px; background: #1C1C1C; }
+  .out-label, .len-label {
+    position: absolute;
+    top: calc(var(--tile) / 2 - 20px);
+    left: 12px;
+    color: #A7A7A7;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .out-label { z-index: 1; pointer-events: none; }
+  .out-select {
+    display: block;
+    padding: 18px 32px 0 12px;
+    font-size: 16px; /* under 16px, iOS zooms the page on focus */
+  }
+  .out-select:active { background: #242424; }
+  .out-caret { right: 14px; }
+  /* The "i" shares the format tile, at its far end. */
+  .out-noted { display: grid; }
+  .out-noted > .out, .out-noted > .out-info { grid-area: 1 / 1; }
+  .out-noted .out-caret { right: 46px; }
+  .out-info { position: relative; justify-self: end; width: 44px; height: var(--tile); margin: 0; }
+
+  .len { position: relative; min-height: 0; padding: 0; }
+  .len-field { width: 100%; height: 100%; padding-right: 10px; }
+  .len-value {
+    order: -1; /* reads like the other tiles, with both steps under one thumb */
+    align-items: baseline;
+    gap: 2px;
+    height: auto;
+    margin-right: auto;
+    padding: 18px 0 0 12px;
+    background: none;
+    line-height: 20px;
+  }
+  .len-value:focus-within { box-shadow: none; }
+  .len:has(.len-input:focus) { box-shadow: 0 0 0 1px #A7A7A7; }
+  .len-input {
+    width: calc(var(--chars) * 1ch + 2px);
+    padding: 0;
+    font-family: inherit;
+    font-weight: 500;
+    text-align: left;
+  }
+  .len-step { position: relative; flex: none; }
+  .len-step::before { content: ''; position: absolute; inset: -12px -2px; } /* full tile height to a thumb */
+  .len:has(.len-fixed) { background: #121212; } /* set by the clip, so it doesn't look pressable */
+  .len-fixed { padding: 18px 0 0 12px; font-size: 16px; font-weight: 500; line-height: 20px; }
 
   .notice {
     position: fixed;
@@ -1900,7 +2545,6 @@ const css = `
     letter-spacing: -0.01em;
     text-decoration: none;
   }
-  .head-home img { border-radius: 6px; }
   .head-sep { width: 1px; height: 20px; background: rgba(255,255,255,0.07); }
   .head h1 { font-size: 14px; font-weight: 500; letter-spacing: 0; color: #A7A7A7; }
   .head-note { margin-left: auto; font-size: 12px; color: #6F6F6F; }
@@ -1943,6 +2587,13 @@ const css = `
   }
   .side .panel { gap: 8px; }
 
+  /* Once there's a ride, the sources shrink to a pair for swapping it. */
+  .sources-loaded { display: grid; grid-template-columns: auto 1fr; }
+  .sources-loaded .source { min-height: 40px; gap: 8px; padding: 6px 12px 6px 10px; }
+  .sources-loaded .source-icon { width: 18px; height: 18px; border-radius: 4px; }
+  .sources-loaded .tile-label { font-size: 13px; }
+  .sources-loaded .tile-hint { display: none; }
+
   /* Templates scroll; Export stays pinned to the bottom of the panel. */
   .panel-template {
     flex: 1;
@@ -1959,13 +2610,6 @@ const css = `
     margin: 0 -12px -12px;
     padding: 14px 12px 12px;
     border-top: 1px solid rgba(255,255,255,0.06);
-  }
-  .export-meta {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: #6F6F6F;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
   }
   .panel-export .msg { text-align: center; }
   .btn { min-height: 44px; }
@@ -2006,7 +2650,8 @@ const css = `
   .preview-hit, .empty { width: min(100cqw, calc(100cqh * var(--aspect))); max-width: none; }
   .preview-hit { border-radius: 8px; box-shadow: 0 8px 40px rgba(0,0,0,0.5); }
   .empty { gap: 16px; border-radius: 8px; }
-  .empty-glyph { width: 52px; height: 52px; font-size: 20px; }
+  .empty-glyph, .empty-loader { width: 52px; height: 52px; }
+  .empty-glyph { font-size: 20px; }
   .empty-text { font-size: 15px; }
   .empty-sub { max-width: 220px; margin: 0 auto; font-size: 13px; line-height: 1.45; }
 
@@ -2118,5 +2763,58 @@ const css = `
   .handoff { display: none; }
   .head-note { display: none; }
   .head-app { margin-left: auto; }
+}
+
+/* ...and when that column is short too, templates shrink to rows of names so
+   Export still fits under them. */
+@media (min-width: 768px) and (max-width: 1119px) and (max-height: 860px) {
+  .side-right { gap: 8px; overflow-y: auto; }
+  .panel-template {
+    flex: none;
+    display: flex;
+    flex-flow: row wrap;
+    gap: 4px;
+    overflow: visible;
+  }
+  .panel-template .side-label { position: static; flex: 0 0 100%; padding-bottom: 2px; }
+  .card { flex: 1 1 28%; width: auto; justify-content: center; min-height: 30px; padding: 3px 6px; }
+  .card-thumb, .card-blurb { display: none; }
+  .card-name { font-size: 12px; text-align: center; }
+}
+
+/* Thumbs. What you see grows a little; what you can press grows a lot, into
+   space the timeline already has. With a clip, the strip above the track moves
+   the playhead, and everything from the track down retimes the overlay. */
+@media (max-width: 767px), (pointer: coarse) {
+  .scrub { padding-top: 34px; }
+  .scrub-seek { top: -42px; height: 34px; }
+  .scrub-window::before { content: ''; position: absolute; inset: -8px 0 -30px; }
+  /* Handles reach outward more than in, so a short overlay keeps room between them. */
+  .scrub-grip { top: -12px; width: 38px; height: 48px; transform: translateX(-24px); }
+  .scrub-grip + .scrub-grip { transform: translateX(-14px); }
+  .scrub-grip::after { top: 15px; left: 24px; width: 12px; height: 28px; border-radius: 6px; }
+  .scrub-grip + .scrub-grip::after { left: 14px; }
+  .scrub-head { top: -26px; height: 32px; }
+  .scrub-head::after { top: -8px; width: 20px; height: 20px; }
+  .scrub-plain { padding: 19px 0; }
+  .scrub-plain .scrub-head::after { top: 0; width: 24px; height: 24px; }
+  .timing-read, .scrub-plain + .phone-only { pointer-events: none; } /* the hit areas run underneath it */
+}
+@media (max-width: 767px) {
+  .scrub-seek { top: -50px; height: 42px; }
+  /* No clip: the whole card is the slider. The margins cancel the extra padding. */
+  .scrub-plain { margin: -16px -16px -28px; padding: 35px 16px 47px; }
+}
+/* Short screens, which includes most phones once the browser's bars are showing:
+   the preview matters more than the breathing room. The 0s and total under a plain
+   slider go too, since the length is on the tile below. */
+@media (max-width: 767px) and (max-height: 720px) {
+  .export { --tile: 50px; }
+  .create[data-panel='export'] .timing:has(.scrub-plain) { padding: 8px 16px; }
+  .create[data-panel='export'] .scrub-plain { margin: -8px -16px; padding: 22px 16px; }
+  .create[data-panel='export'] .scrub-plain + .phone-only { display: none; }
+}
+@media (max-width: 359px) {
+  .len-value > span { display: none; } /* "sec" doesn't fit beside 12.5 */
 }
 `

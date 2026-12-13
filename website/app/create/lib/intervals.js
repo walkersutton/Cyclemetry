@@ -12,6 +12,20 @@ const STORAGE_KEY = 'cyclemetry.intervals'
 /** Rides per "Show more". The API pages by date range + limit, not by offset. */
 export const PAGE_SIZE = 10
 
+/** How long a fetched list counts as current. Older ones still show, then update. */
+const FRESH_MS = 5 * 60_000
+
+// The last list fetched, in memory only, so reopening the panel doesn't refetch.
+let cached = null // { apiKey, rides, hasMore, fetchedAt }
+let cacheEpoch = 0 // bumped on disconnect so a late response can't refill it
+
+/** The last list fetched with this key, or null. `stale` means it's due an update. */
+export function cachedRides(apiKey) {
+  if (cached?.apiKey !== apiKey) return null
+  const { rides, hasMore, fetchedAt } = cached
+  return { rides, hasMore, stale: Date.now() - fetchedAt > FRESH_MS }
+}
+
 export function loadConnection() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY))
@@ -22,6 +36,8 @@ export function loadConnection() {
 }
 
 export function disconnect() {
+  cached = null
+  cacheEpoch++
   try {
     localStorage.removeItem(STORAGE_KEY)
   } catch {
@@ -88,6 +104,7 @@ function toRide(activity) {
 
 /** The newest `limit` activities, and whether older ones may exist. */
 export async function listRides(apiKey, limit) {
+  const epoch = cacheEpoch
   // `newest` is a local date; tomorrow covers every time zone's "today".
   const newest = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
   const response = await get(
@@ -97,7 +114,9 @@ export async function listRides(apiKey, limit) {
   requireOk(response, 'activity listing')
   const activities = await response.json()
   const rides = activities.map(toRide).sort((a, b) => b.start.localeCompare(a.start))
-  return { rides, hasMore: activities.length >= limit }
+  const page = { rides, hasMore: activities.length >= limit }
+  if (epoch === cacheEpoch) cached = { apiKey, ...page, fetchedAt: Date.now() }
+  return page
 }
 
 /** Downloads come gzip-compressed; plain files pass through. */

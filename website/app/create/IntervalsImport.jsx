@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  cachedRides,
   connect,
   disconnect,
   downloadRide,
@@ -37,18 +38,24 @@ function rideMeta(ride) {
  * The Intervals.icu side of the ride tile: the key form, then the ride list.
  * `onPick` gets the same File a file input gives.
  */
-export default function IntervalsImport({ connection, onConnection, onPick, disabled }) {
+export default function IntervalsImport({
+  connection,
+  onConnection,
+  onPick,
+  primary,
+  disabled,
+}) {
   const [apiKey, setApiKey] = useState('')
-  const [rides, setRides] = useState(null) // null until the first page arrives
-  const [hasMore, setHasMore] = useState(false)
-  const [pending, setPending] = useState(null) // 'connect' | 'list' | a ride id
+  const [saved] = useState(() => connection && cachedRides(connection.apiKey))
+  const [rides, setRides] = useState(saved?.rides ?? null) // null until the first page arrives
+  const [hasMore, setHasMore] = useState(saved?.hasMore ?? false)
+  const [pending, setPending] = useState(null) // 'connect' | 'refresh' | 'more' | a ride id
   const [error, setError] = useState(null)
   const runRef = useRef(0) // bumped on disconnect or close so a late response can't land
 
   useEffect(() => {
-    if (connection) {
-      run('list', (isCurrent) => fetchRides(connection.apiKey, PAGE_SIZE, isCurrent))
-    }
+    // A recent list is used as is; an old one shows while it updates.
+    if (connection && (!saved || saved.stale)) onRefresh()
     return () => {
       runRef.current++
     }
@@ -76,6 +83,19 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
     setHasMore(page.hasMore)
   }
 
+  /** Fetch the newest rides again, keeping as many as are on show. */
+  function onRefresh() {
+    run('refresh', (isCurrent) =>
+      fetchRides(connection.apiKey, Math.max(rides?.length ?? 0, PAGE_SIZE), isCurrent),
+    )
+  }
+
+  function onShowMore() {
+    run('more', (isCurrent) =>
+      fetchRides(connection.apiKey, rides.length + PAGE_SIZE, isCurrent),
+    )
+  }
+
   function onConnect(e) {
     e.preventDefault()
     run('connect', async (isCurrent) => {
@@ -83,7 +103,7 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
       onConnection(made)
       if (!isCurrent()) return
       setApiKey('')
-      setPending('list')
+      setPending('refresh')
       await fetchRides(made.apiKey, PAGE_SIZE, isCurrent)
     })
   }
@@ -104,6 +124,9 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
       if (isCurrent()) onPick(file)
     })
   }
+
+  // A list being fetched doesn't block picking from the one already on show.
+  const listing = pending === 'refresh' || pending === 'more'
 
   if (!connection) {
     return (
@@ -129,7 +152,7 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
           />
           <button
             type="submit"
-            className="btn-ghost icu-connect"
+            className={`btn-ghost icu-connect${primary ? ' icu-connect-main' : ''}`}
             disabled={!apiKey.trim() || disabled || pending != null}
           >
             {pending === 'connect' ? 'Checking…' : 'Connect'}
@@ -157,7 +180,7 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
             key={ride.id}
             type="button"
             className="icu-ride"
-            disabled={disabled || pending != null || ride.unavailable}
+            disabled={disabled || (pending != null && !listing) || ride.unavailable}
             onClick={() => onRide(ride)}
           >
             <span className="tile-label">{ride.name}</span>
@@ -168,6 +191,16 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
         ))}
         {rides?.length === 0 && <p className="msg icu-note">No activities found.</p>}
         {!rides && pending && <p className="msg icu-note">Loading activities…</p>}
+        {rides && hasMore && (
+          <button
+            type="button"
+            className="icu-more"
+            disabled={disabled || pending != null}
+            onClick={onShowMore}
+          >
+            {pending === 'more' ? 'Loading…' : 'Show more'}
+          </button>
+        )}
       </div>
       {error && (
         <p className="msg msg-error icu-note" role="alert">
@@ -175,22 +208,28 @@ export default function IntervalsImport({ connection, onConnection, onPick, disa
         </p>
       )}
       <div className="icu-foot">
-        {(hasMore || (!rides && !pending)) && (
+        {!rides && !pending && (
+          <button type="button" className="icu-link" disabled={disabled} onClick={onRefresh}>
+            Try again
+          </button>
+        )}
+        {rides && (
           <button
             type="button"
-            className="icu-link"
+            className="icu-link icu-refresh"
             disabled={disabled || pending != null}
-            onClick={() =>
-              run('list', (isCurrent) =>
-                fetchRides(
-                  connection.apiKey,
-                  (rides?.length ?? 0) + PAGE_SIZE,
-                  isCurrent,
-                ),
-              )
-            }
+            onClick={onRefresh}
           >
-            {pending === 'list' ? 'Loading…' : rides ? 'Show more' : 'Try again'}
+            <svg
+              className={pending === 'refresh' ? 'icu-spin' : undefined}
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              aria-hidden="true"
+            >
+              <path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7" />
+            </svg>
+            Refresh
           </button>
         )}
         <button type="button" className="icu-link icu-disconnect" onClick={onDisconnect}>
