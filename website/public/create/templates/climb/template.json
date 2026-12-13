@@ -1,0 +1,12 @@
+{
+  "elements": [
+    {"id": "plot-ridge-glow-wide", "type": "plot", "value": "elevation", "x": 110, "y": 2520, "width": 1940, "height": 600, "margin": 0.1, "x_axis": "distance", "line": {"color": "#FFFFFF", "width": 96}, "color_by": {"value": "gradient", "mode": "line", "bands": [{"max": 2, "color": "#FFE8A31A"}, {"max": 5, "color": "#FFC23D1A"}, {"max": 8, "color": "#FF7A2F1A"}, {"max": 11, "color": "#FF3D5A1A"}, {"color": "#D81FB01A"}]}},
+    {"id": "plot-ridge-glow", "type": "plot", "value": "elevation", "x": 110, "y": 2520, "width": 1940, "height": 600, "margin": 0.1, "x_axis": "distance", "line": {"color": "#FFFFFF", "width": 52}, "color_by": {"value": "gradient", "mode": "line", "bands": [{"max": 2, "color": "#FFE8A330"}, {"max": 5, "color": "#FFC23D30"}, {"max": 8, "color": "#FF7A2F30"}, {"max": 11, "color": "#FF3D5A30"}, {"color": "#D81FB030"}]}},
+    {"id": "plot-ridge", "type": "plot", "value": "elevation", "x": 110, "y": 2520, "width": 1940, "height": 600, "margin": 0.1, "x_axis": "distance", "line": {"color": "#FFFFFF", "width": 20}, "color_by": {"value": "gradient", "mode": "line", "bands": [{"max": 2, "color": "#FFE8A3"}, {"max": 5, "color": "#FFC23D"}, {"max": 8, "color": "#FF7A2F"}, {"max": 11, "color": "#FF3D5A"}, {"color": "#D81FB0"}]}, "point": {"color": "#FFFFFF", "weight": 2200, "edge_width": 0, "remove_edge_color": true}},
+    {"id": "label-gain", "type": "label", "text": "Climbed", "x": 180, "y": 2180, "font_size": 72, "font": "Geist-SemiBold.ttf", "color": "#FFFFFF", "opacity": 0.85},
+    {"id": "value-gain", "type": "value", "value": "running_elevation_gain", "x": 170, "y": 2420, "font_size": 270, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 0, "font": "Geist-ExtraBoldItalic.ttf"},
+    {"id": "value-distance", "type": "value", "value": "running_distance", "x": 1980, "y": 2300, "font_size": 96, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 1, "font": "Geist-SemiBold.ttf", "text_align": "right"},
+    {"id": "value-time", "type": "value", "value": "running_time", "x": 1980, "y": 2420, "font_size": 96, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "time_format": "h m", "font": "Geist-SemiBold.ttf", "text_align": "right"}
+  ],
+  "scene": {"width": 2160, "height": 3840, "fps": 30, "font": "Geist-ExtraBoldItalic.ttf", "font_size": 64, "color": "#FFFFFF", "opacity": 1, "target_duration": 5, "units": "imperial"}
+}

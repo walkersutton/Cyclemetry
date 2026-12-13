@@ -20,10 +20,42 @@ const WEB_TEMPLATES = [
   {
     id: 'strava',
     name: 'Year in Sport',
-    blurb: 'Distance, elevation, time, and your route — a recap card for Stories.',
+    blurb: 'Distance, elevation, and time in one line, with your route traced above.',
     dir: 'templates/strava',
     json: 'strava.json',
     fonts: ['Year in Sport Font.otf'],
+  },
+  {
+    id: 'climb',
+    name: 'Climb Profile',
+    blurb: 'A glowing ridge line that heats up where the road got steep.',
+    dir: 'templates/climb',
+    json: 'climb.json',
+    fonts: ['Geist-ExtraBoldItalic.ttf', 'Geist-SemiBold.ttf'],
+  },
+  {
+    id: 'route',
+    name: 'Route Map',
+    blurb: 'Your route drawn in neon while the miles count up.',
+    dir: 'templates/route',
+    json: 'route.json',
+    fonts: ['Geist-ExtraBoldItalic.ttf', 'Geist-SemiBold.ttf'],
+  },
+  {
+    id: 'stickers',
+    name: 'Stickers',
+    blurb: 'Made for Stories: your route and stats on bright, stuck-on stickers.',
+    dir: 'templates/stickers',
+    json: 'stickers.json',
+    fonts: ['Geist-ExtraBoldItalic.ttf', 'Geist-SemiBold.ttf'],
+  },
+  {
+    id: 'arcade',
+    name: 'Arcade',
+    blurb: 'Made for Reels: a retro game screen with a power bar and minimap.',
+    dir: 'templates/arcade',
+    json: 'arcade.json',
+    fonts: ['Furore.otf'],
   },
 ]
 

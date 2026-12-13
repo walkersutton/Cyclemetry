@@ -1,0 +1,13 @@
+{
+  "elements": [
+    {"id": "plot-course-base", "type": "plot", "value": "course", "x": 150, "y": 560, "width": 900, "height": 900, "margin": 0.08, "line": {"color": "#FFFFFF", "width": 14, "past_opacity": 0.45, "future_opacity": 0.45}},
+    {"id": "plot-glow-wide", "type": "plot", "value": "course", "x": 150, "y": 560, "width": 900, "height": 900, "margin": 0.08, "line": {"color": "#D4FF3A", "width": 90, "past_opacity": 0.1, "future_opacity": 0}},
+    {"id": "plot-glow", "type": "plot", "value": "course", "x": 150, "y": 560, "width": 900, "height": 900, "margin": 0.08, "line": {"color": "#D4FF3A", "width": 50, "past_opacity": 0.18, "future_opacity": 0}},
+    {"id": "plot-course", "type": "plot", "value": "course", "x": 150, "y": 560, "width": 900, "height": 900, "margin": 0.08, "line": {"color": "#D4FF3A", "width": 20, "past_opacity": 1, "future_opacity": 0}, "point": {"color": "#FFFFFF", "weight": 1500, "edge_width": 0, "remove_edge_color": true}},
+    {"id": "value-distance", "type": "value", "value": "running_distance", "x": 180, "y": 1750, "font_size": 220, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 1, "font": "Geist-ExtraBoldItalic.ttf"},
+    {"id": "meter-progress", "type": "meter", "value": "distance", "x": 186, "y": 1830, "width": 900, "height": 14, "min": 0, "max": "max", "direction": "right", "color": "#D4FF3A", "background": "#FFFFFF", "background_opacity": 0.35, "radius": 7},
+    {"id": "value-gain", "type": "value", "value": "running_elevation_gain", "x": 186, "y": 1955, "font_size": 80, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 0, "font": "Geist-SemiBold.ttf"},
+    {"id": "value-time", "type": "value", "value": "running_time", "x": 1086, "y": 1955, "font_size": 80, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "time_format": "h m", "font": "Geist-SemiBold.ttf", "text_align": "right"}
+  ],
+  "scene": {"width": 2160, "height": 3840, "fps": 30, "font": "Geist-ExtraBoldItalic.ttf", "font_size": 64, "color": "#FFFFFF", "opacity": 1, "target_duration": 5, "units": "imperial"}
+}

@@ -7,11 +7,15 @@ Community templates are browsable and installable directly from within Cyclemetr
 | Template | Preview |
 | --- | --- |
 | **Aaron** | ![Aaron](aaron/preview.jpg) |
+| **Arcade** | ![Arcade](arcade/preview.jpg) |
+| **Climb Profile** | ![Climb Profile](climb/preview.jpg) |
 | **Crit** | ![Crit](crit/preview.jpg) |
 | **Enduro HUD** | ![Enduro HUD](enduro_hud/preview.jpg) |
 | **Jeff** | ![Jeff](jeff/preview.jpg) |
 | **NorCal** | ![NorCal](norcal/preview.jpg) |
+| **Route Map** | ![Route Map](route/preview.jpg) |
 | **Safa** | ![Safa](safa/preview.jpg) |
+| **Stickers** | ![Stickers](stickers/preview.jpg) |
 | **Strava** | ![Strava](strava/preview.jpg) |
 | **Will** | ![Will](will/preview.jpg) |
 
