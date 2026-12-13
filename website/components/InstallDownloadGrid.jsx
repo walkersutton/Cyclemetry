@@ -70,7 +70,7 @@ const DOWNLOADS = [
   },
 ]
 
-function detectPlatform() {
+export function detectPlatform() {
   const platform = (
     navigator.userAgentData?.platform ||
     navigator.platform ||

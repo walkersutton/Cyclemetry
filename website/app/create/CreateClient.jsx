@@ -849,7 +849,10 @@ export default function CreateClient() {
         overlayRef.current = document.createElement('canvas')
 
         setTemplates(manifest)
-        setTemplateId(manifest[0].id) // the template effect takes it from here
+        // The home page links here with a template already chosen.
+        const asked = new URLSearchParams(window.location.search).get('template')
+        const first = manifest.find((t) => t.id === asked) ?? manifest[0]
+        setTemplateId(first.id) // the template effect takes it from here
         setEngineReady(true)
       } catch (e) {
         setError(String(e?.message ?? e))
