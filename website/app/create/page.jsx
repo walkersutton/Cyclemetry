@@ -1,10 +1,23 @@
 import CreateClient from "./CreateClient";
+import { CREATE_PAGE, SHARE_IMAGE } from "../../lib/site.mjs";
+
+const { route, title, description } = CREATE_PAGE;
 
 export const metadata = {
-  title: "Make a ride overlay in your browser",
-  description:
-    "Drop in a GPX, FIT, or TCX file and an optional photo or clip, then export a cycling telemetry overlay as an mp4 or PNG. It runs on your device, nothing is uploaded, and there is nothing to install.",
-  alternates: { canonical: "/create/" },
+  title,
+  description,
+  alternates: { canonical: route },
+  // Replaces the layout's openGraph rather than merging, so it restates the image.
+  openGraph: {
+    type: "website",
+    url: route,
+    siteName: "Cyclemetry",
+    locale: "en_US",
+    title,
+    description,
+    images: [SHARE_IMAGE],
+  },
+  twitter: { card: "summary_large_image", title, description, images: [SHARE_IMAGE.url] },
 };
 
 // The phone layout runs edge to edge and pads itself off the notch and home bar;
