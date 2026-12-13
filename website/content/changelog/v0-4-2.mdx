@@ -1,0 +1,52 @@
+---
+title: v0.4.2
+description: Cyclemetry v0.4.2 release notes — Intervals.icu import, composite elements, and whole-ride plots.
+---
+
+import { Callout } from 'nextra/components'
+
+# v0.4.2
+
+<div className="blog-meta">Released 13 December 2026</div>
+
+<Callout type="info">
+  Download from [GitHub Releases](https://github.com/walkersutton/cyclemetry/releases/tag/v0.4.2)
+</Callout>
+
+## What's New
+
+### Import from Intervals.icu
+
+Choose Activity now has an **Intervals.icu** option. Paste your personal API key, then pick from your recent rides. You can disconnect any time in **Settings → Integrations**.
+
+Rides that Intervals.icu synced from Strava are listed but can't be imported, because Strava's terms don't allow Intervals.icu to share them.
+
+### Composite Elements
+
+Add a **Gauge with value**, **Bar with value** or **Stat card** from the Add menu and edit it as one widget: metric, caption, colors, size and position in a single panel. **Expand to elements** gives you the individual parts, and existing groups can be converted to composites.
+
+### Whole-Ride Maps and Charts
+
+**Plots show** on the timeline sets whether maps and charts draw the trimmed range or the whole activity, so a short clip can show its place in the full ride. Individual plots can override it under Advanced.
+
+### More
+
+- Trim the overlay by dragging brackets on the playback timeline, or nudge them from the keyboard.
+- New calories and total calories metrics.
+- Four new portrait templates: Climb Profile, Route Map, Stickers and Arcade. Year in Sport has been restyled.
+- The left sidebar is now Timeline, Style and Elements, and Settings is split into General, Export and Integrations.
+- New app icon and logo.
+
+## Changes to Existing Overlays
+
+On a trimmed overlay, running time, climb and descent, and time from the activity start or to its end now count from the start of the ride, not the start of the trimmed range. Running distance already worked this way.
+
+## Bug Fixes
+
+- Undo, redo, copy and paste shortcuts now work in text fields on macOS.
+- Templates with decimal values in whole-number fields now load.
+- Course maps no longer show fill and point label controls that had no effect.
+
+## Upgrading
+
+Choose **Check for Updates** in the app, or accept the update banner. You can also download this version from [GitHub Releases](https://github.com/walkersutton/cyclemetry/releases/tag/v0.4.2).

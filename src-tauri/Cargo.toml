@@ -1,6 +1,6 @@
 [package]
 name = "Cyclemetry"
-version = "0.4.1"
+version = "0.4.2"
 description = "Tool for creating telemetry video overlays"
 authors = ["Walker Sutton"]
 license = "MIT"
