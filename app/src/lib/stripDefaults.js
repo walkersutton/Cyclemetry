@@ -72,9 +72,6 @@ function stripSceneDefaults(scene) {
   // activity range when loaded.
   delete out.start
   delete out.end
-  // A highlight clip is a range on this ride, like start/end.
-  delete out.clip_start
-  delete out.clip_end
   return out
 }
 

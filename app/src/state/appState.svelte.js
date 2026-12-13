@@ -765,16 +765,6 @@ export function createAppState() {
       : cfg
   }
 
-  // The highlight clip is a range on this ride, not template config, so it
-  // carries across template switches like start/end.
-  function currentClip() {
-    const out = {}
-    if (config?.scene?.clip_start != null)
-      out.clip_start = config.scene.clip_start
-    if (config?.scene?.clip_end != null) out.clip_end = config.scene.clip_end
-    return out
-  }
-
   function updateScene(updates) {
     if (!config?.scene) return
     commitConfig({ ...config, scene: { ...config.scene, ...updates } })
@@ -1472,7 +1462,6 @@ export function createAppState() {
         ...next.scene,
         start: currentStart,
         end: currentEnd > currentStart ? currentEnd : activityDuration,
-        ...currentClip(),
       }
     }
     if (edit && config && loadedTemplateFilename) {
@@ -1612,7 +1601,6 @@ export function createAppState() {
         ...loaded.scene,
         start: currentStart,
         end: currentEnd > currentStart ? currentEnd : activityDuration,
-        ...currentClip(),
       }
     }
     // A template with layouts for several shapes opens on the one closest to

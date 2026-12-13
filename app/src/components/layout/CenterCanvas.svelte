@@ -13,7 +13,6 @@
   import VideoAlignmentBar from '../canvas/VideoAlignmentBar.svelte'
   import { videoStartOnAxis } from '@/lib/videoAlignment.js'
   import { isLapMetric } from '@/lib/elementTypes.js'
-  import { clipBounds, moveClipEdge } from '@/lib/highlightClip.js'
   import * as backend from '@/api/backend.js'
   import { Github } from 'lucide-svelte'
 
@@ -321,12 +320,6 @@
   // ── Playback RAF loop ────────────────────────────────────────────────────────
   $effect(() => {
     if (playing) {
-      // With a highlight clip, play only the clip: start from its beginning
-      // when the playhead sits outside it.
-      const ps = untrack(() => playStart)
-      const pe = untrack(() => playEnd)
-      const at = untrack(() => app.selectedSecond)
-      if (at < ps || at >= pe) app.selectedSecond = ps
       lastTick = performance.now()
       rafHandle = requestAnimationFrame(tick)
     } else {
@@ -359,12 +352,12 @@
     const dt = (now - lastTick) / 1000
     lastTick = now
     if (!videoIsMaster) {
-      const next = Math.min(app.selectedSecond + dt * playbackSpeedup, playEnd)
+      const next = Math.min(app.selectedSecond + dt * playbackSpeedup, sceneEnd)
       app.selectedSecond = next
     }
     // Always check the end condition — works for both master modes.
-    if (app.selectedSecond >= playEnd) {
-      app.selectedSecond = playEnd
+    if (app.selectedSecond >= sceneEnd) {
+      app.selectedSecond = sceneEnd
       playing = false
       return
     }
@@ -406,27 +399,6 @@
 
   let sceneStart = $derived(app.config?.scene?.start ?? 0)
   let sceneEnd = $derived(app.config?.scene?.end ?? app.timelineDuration)
-
-  // Highlight clip: the part of the window that gets exported. Playback stays
-  // inside it; the scrubber still covers the whole window.
-  let clip = $derived(
-    app.config?.scene
-      ? clipBounds(app.config.scene, app.timelineDuration)
-      : null,
-  )
-  let playStart = $derived(clip?.valid ? clip.start : sceneStart)
-  let playEnd = $derived(clip?.valid ? clip.end : sceneEnd)
-
-  function onClipChange(field, seconds) {
-    app.updateScene(
-      moveClipEdge(
-        app.config.scene,
-        app.timelineDuration,
-        field,
-        Math.round(seconds),
-      ),
-    )
-  }
 
   // Time-lapse: the whole ride window plays back in `target_duration` seconds,
   // so the editor preview matches the exported clip length. The scrubber still
@@ -862,8 +834,8 @@
       return
     if (!app.config || !app.hasActivity || sceneInvalid) return
     e.preventDefault()
-    if (!playing && app.selectedSecond >= playEnd)
-      app.selectedSecond = playStart
+    if (!playing && app.selectedSecond >= sceneEnd)
+      app.selectedSecond = sceneStart
     playing = !playing
   }
 </script>
@@ -1264,8 +1236,6 @@
       outputDuration={playbackSpeedup > 1
         ? (app.config?.scene?.target_duration ?? null)
         : null}
-      clip={clip?.valid ? clip : null}
-      onclipchange={onClipChange}
       onseek={seek}
       distanceInfo={showDistanceBar || showCourseMarkerBar
         ? distanceInfo

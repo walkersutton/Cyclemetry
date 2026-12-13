@@ -51,7 +51,7 @@
     TOOLTIP_DELAY,
   } from './lib/utils.js'
   import { wallClockDeltaSec } from './lib/videoAlignment.js'
-  import { exportSeconds } from './lib/highlightClip.js'
+  import { exportSeconds } from './lib/exportSpan.js'
 
   // ── State ──────────────────────────────────────────────────────────────────
   const app = createAppState()
@@ -124,7 +124,7 @@
       bestFor: 'Reels, TikTok, Shorts',
       summary: 'Vertical 1080×1920 video, ready to post.',
       desc: hasVideoLoaded
-        ? `A vertical 1080×1920 MP4 with ${videoBasename(app.video.path)} filling the frame behind the overlay. Sets the output to 1080×1920. Pairs well with a highlight clip.`
+        ? `A vertical 1080×1920 MP4 with ${videoBasename(app.video.path)} filling the frame behind the overlay. Sets the output to 1080×1920.`
         : 'A vertical 1080×1920 MP4 with the overlay on black. Sets the output to 1080×1920. Load a video to put your footage behind it.',
     },
   ])
@@ -612,7 +612,6 @@
   // (scene.target_duration) compresses the whole window into that many seconds;
   // stitched exports ignore it (the footage can't be sped up to match, mirroring
   // the Rust guard), so they use the real window length.
-  // A highlight clip exports only its share of that.
   function outputDurationFor(format) {
     return exportSeconds(
       app.config.scene,

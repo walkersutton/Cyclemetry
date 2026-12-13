@@ -12,7 +12,7 @@
 
 - [x] **Aspect-ratio template variants.** Templates can ship extra layouts
   under `variants` ([{ width, height, elements }]); the renderer and the
-  editor use the layout closest to the output's shape, and the Scene section
+  editor use the layout closest to the output's shape, and the Style section
   can make a layout for the current output shape.
 
 - [x] **Composite elements.** A "composite" is a first-class UI concept that wraps a `scene.editor.groups` group behind a simpler interface. The user sees one thing (e.g. "Speed gauge") instead of the 2–3 raw elements that make it up.

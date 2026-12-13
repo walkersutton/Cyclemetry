@@ -1,7 +1,6 @@
 <script>
   import { getContext } from 'svelte'
   import SegmentedControl from '../ui/SegmentedControl.svelte'
-  import Switch from '../ui/Switch.svelte'
   import SidebarRow from './SidebarRow.svelte'
   import SidebarSection from './SidebarSection.svelte'
   import {
@@ -11,12 +10,6 @@
     trimFromKey,
   } from '@/lib/trimDragMath.js'
   import { SCOPES } from '@/lib/scopes.js'
-  import {
-    clipBounds,
-    defaultClip,
-    exportSeconds,
-    moveClipEdge,
-  } from '@/lib/highlightClip.js'
 
   const app = getContext('app')
 
@@ -77,46 +70,6 @@
     app.updateScene({
       target_duration: !isNaN(n) && n > 0 ? n : undefined,
     })
-  }
-
-  // ── Highlight clip (export a short part; plots keep what they show) ─────
-  let clip = $derived(
-    app.config?.scene
-      ? clipBounds(app.config.scene, app.timelineDuration)
-      : null,
-  )
-
-  let clipSeconds = $derived(
-    clip ? exportSeconds(app.config.scene, app.timelineDuration) : 0,
-  )
-
-  function toggleClip(on) {
-    const s = app.config?.scene
-    if (!s) return
-    if (!on) {
-      app.updateScene({ clip_start: undefined, clip_end: undefined })
-      return
-    }
-    const start = s.start ?? 0
-    const end = s.end ?? app.timelineDuration
-    app.updateScene(defaultClip(app.selectedSecond, start, end))
-  }
-
-  function setClipEdge(field, value) {
-    if (value == null || isNaN(value)) return
-    app.updateScene(
-      moveClipEdge(app.config.scene, app.timelineDuration, field, value),
-    )
-  }
-
-  function onClipChange(field, current, e) {
-    const v = timecodeToSec(e.target.value)
-    if (!isNaN(v)) setClipEdge(field, v)
-    // A clamped edit can leave the bound as it was, which wouldn't re-render.
-    const bounds = clipBounds(app.config.scene, app.timelineDuration)
-    e.target.value = secToTimecode(
-      (field === 'clip_start' ? bounds?.start : bounds?.end) ?? current,
-    )
   }
 
   let timelineError = $derived.by(() => {
@@ -304,16 +257,6 @@
           class="absolute top-2 h-1 bg-primary/70 rounded-full"
           style="left: {startPct}%; width: {endPct - startPct}%"
         ></div>
-        {#if clip?.valid}
-          <div
-            class="absolute top-1.5 h-2 rounded-full bg-white/80 pointer-events-none"
-            title="Highlight clip"
-            style="left: {(clip.start / total) * 100}%; width: {((clip.end -
-              clip.start) /
-              total) *
-              100}%"
-          ></div>
-        {/if}
         <button
           type="button"
           role="slider"
@@ -384,34 +327,6 @@
     />
   </SidebarRow>
 
-  <!-- Highlight clip exports part of the range. What plots draw is set above
-       and doesn't change, so the clip keeps its context. -->
-  <SidebarRow
-    label="Clip"
-    title="Export only part of the range, without trimming maps and charts"
-  >
-    <div class="flex justify-end">
-      <Switch
-        ariaLabel="Highlight clip"
-        bind:checked={() => clip != null, (on) => toggleClip(on)}
-      />
-    </div>
-  </SidebarRow>
-  {#if clip}
-    {@render clipInput('clip_start', 'From', clip.start)}
-    {@render clipInput('clip_end', 'To', clip.end)}
-    {#if clip.valid}
-      <p class="text-[10px] text-zinc-600">
-        Exports {Math.round(clipSeconds * 10) / 10}s. Maps and charts still show
-        the {app.plotWholeRide ? 'whole activity' : 'whole range'}.
-      </p>
-    {:else}
-      <p class="text-[11px] text-red-500">
-        The clip is outside the overlay range.
-      </p>
-    {/if}
-  {/if}
-
   <!-- Time-lapse sweeps the whole range into a short summary clip. -->
   <SidebarRow label="Speed">
     <SegmentedControl
@@ -460,27 +375,4 @@
     class="h-7 w-full rounded-[6px] border bg-[var(--panel2)] px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring font-mono
            {timelineError ? 'border-red-500' : 'border-transparent'}"
   />
-{/snippet}
-
-{#snippet clipInput(field, label, current)}
-  <SidebarRow {label}>
-    <div class="flex items-center gap-2">
-      <input
-        type="text"
-        aria-label="Highlight clip {label.toLowerCase()}"
-        value={secToTimecode(current)}
-        onchange={(e) => onClipChange(field, current, e)}
-        class="h-7 min-w-0 flex-1 rounded-[6px] border-0 bg-[var(--panel2)] px-2 text-xs
-               text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-ring"
-      />
-      <button
-        type="button"
-        title="Set to the playhead"
-        onclick={() => setClipEdge(field, Math.round(app.selectedSecond ?? 0))}
-        class="h-7 shrink-0 rounded-[6px] bg-[var(--panel2)] px-2 text-[10px]
-               text-zinc-400 hover:text-foreground cursor-pointer transition-colors duration-[150ms]"
-        >Playhead</button
-      >
-    </div>
-  </SidebarRow>
 {/snippet}

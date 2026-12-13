@@ -1,6 +1,6 @@
 # Vertical Climb
 
-A 9:16 layout for Reels, TikTok and Shorts. The route map and a full-width elevation profile show the whole ride, so a short highlight clip still shows where on the climb it happened.
+A 9:16 layout for Reels, TikTok and Shorts. Big numbers sit with a route map and a full-width elevation profile. For a short video, trim the range and set Plots show to Whole activity, and it still shows where on the climb it happened.
 
 ## Preview
 

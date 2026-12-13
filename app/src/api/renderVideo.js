@@ -1,7 +1,7 @@
 import * as backend from './backend.js'
 import { exportBitsPerPixelSecond } from '../lib/utils.js'
 import { videoStartOnAxis } from '../lib/videoAlignment.js'
-import { clipBounds, exportSeconds, footageSpan } from '../lib/highlightClip.js'
+import { exportSeconds, footageSpan } from '../lib/exportSpan.js'
 
 const ETA_REANCHOR_MS = 30_000
 const ETA_MIN_SAMPLE_SECONDS = 5
@@ -24,18 +24,9 @@ export default async function renderVideo(state) {
 
   const fps = config.scene.fps ?? 30
 
-  // Highlight clip: only this part is exported, while maps and charts still
-  // draw the whole start..end window.
-  const clip = clipBounds(config.scene, state.timelineDuration)
-  if (clip && !clip.valid)
-    throw new Error(
-      'The highlight clip is outside the timeline range. Move the clip inside the range, or turn it off.',
-    )
-
   // Stitched export: composite the overlay onto the reference video. The
-  // export window is the overlap of the scene range (or the highlight clip)
-  // and the video's extent on the timeline, so the overlay and footage cover
-  // the same wall-clock span.
+  // export window is the overlap of the scene range and the video's extent on
+  // the timeline, so the overlay and footage cover the same wall-clock span.
   let renderConfig = config
   let stitch = null
   const video = state.video
@@ -63,16 +54,12 @@ export default async function renderVideo(state) {
     )
     if (!span)
       throw new Error(
-        clip
-          ? 'The highlight clip does not overlap the video. Move the clip or the video on the timeline.'
-          : 'The export range does not overlap the video — adjust the timeline range or move the video on the timeline',
+        'The export range does not overlap the video — adjust the timeline range or move the video on the timeline',
       )
-    // With a clip, keep start/end so the charts keep their context and cut
-    // the clip to the footage; without one, the window itself is cut.
-    const scene = clip
-      ? { ...config.scene, clip_start: span.start, clip_end: span.end }
-      : { ...config.scene, start: span.start, end: span.end }
-    renderConfig = { ...config, scene }
+    renderConfig = {
+      ...config,
+      scene: { ...config.scene, start: span.start, end: span.end },
+    }
     stitch = { videoPath: video.path, videoIn: span.start - videoStart }
   }
   const outputSeconds = exportSeconds(
