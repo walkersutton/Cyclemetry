@@ -3,17 +3,17 @@ import { Head } from 'nextra/components'
 import { getPageMap } from 'nextra/page-map'
 import Script from 'next/script'
 import GitHubStarsLink from '../components/GitHubStarsLink'
+import { SHARE_IMAGE, SITE_DESCRIPTION, SITE_URL } from '../lib/site.mjs'
 import 'nextra-theme-docs/style.css'
 import './globals.css'
 
 export const metadata = {
-  metadataBase: new URL('https://cyclemetry.walkersutton.com'),
+  metadataBase: new URL(SITE_URL),
   title: {
     template: '%s — Cyclemetry',
     default: 'Cyclemetry — Cycling Telemetry Video Overlays',
   },
-  description:
-    'Free, open-source app for cycling telemetry video overlays. Turn a GPX, FIT, or TCX ride file into speed, power, heart rate, elevation, cadence, and route map overlays synced to your footage.',
+  description: SITE_DESCRIPTION,
   keywords: [
     'cycling telemetry overlay',
     'GPX video overlay',
@@ -28,6 +28,11 @@ export const metadata = {
     type: 'website',
     locale: 'en_US',
     siteName: 'Cyclemetry',
+    images: [SHARE_IMAGE],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    images: [SHARE_IMAGE.url],
   },
 }
 
