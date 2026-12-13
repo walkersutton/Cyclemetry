@@ -42,13 +42,15 @@ export const KEY_FACTS = [
   'Templates: built-in templates you can restyle in a drag-and-drop editor, or build your own and share them.',
 ]
 
-const CONTENT_DIR = path.join(process.cwd(), 'content')
+// Read only while the site builds (every page using this is prerendered), so
+// keep the bundler from tracing the whole project from process.cwd().
+const CONTENT_DIR = path.join(/*turbopackIgnore: true*/ process.cwd(), 'content')
 
 /** Evaluate a Nextra _meta.js (a plain object literal) without bundler help. */
 function readMeta(dir) {
-  const file = path.join(dir, '_meta.js')
-  if (!fs.existsSync(file)) return {}
-  const src = fs.readFileSync(file, 'utf8').replace(/^\s*export\s+default\s+/m, 'return ')
+  const file = path.join(/*turbopackIgnore: true*/ dir, '_meta.js')
+  if (!fs.existsSync(/*turbopackIgnore: true*/ file)) return {}
+  const src = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf8').replace(/^\s*export\s+default\s+/m, 'return ')
   try {
     return new Function(src)() ?? {}
   } catch {
@@ -82,7 +84,7 @@ export function parseFrontMatter(src) {
  */
 export function listPages({ includeHidden = false, dir = CONTENT_DIR, base = '/', hiddenParent = false } = {}) {
   const meta = readMeta(dir)
-  const entries = fs.readdirSync(dir, { withFileTypes: true })
+  const entries = fs.readdirSync(/*turbopackIgnore: true*/ dir, { withFileTypes: true })
   const names = new Map()
   for (const e of entries) {
     if (e.isDirectory()) names.set(e.name, e)
@@ -98,11 +100,11 @@ export function listPages({ includeHidden = false, dir = CONTENT_DIR, base = '/'
     const hidden = hiddenParent || isHidden(meta[name])
     if (hidden && !includeHidden) continue
     if (entry.isDirectory()) {
-      pages.push(...listPages({ includeHidden, dir: path.join(dir, name), base: `${base}${name}/`, hiddenParent: hidden }))
+      pages.push(...listPages({ includeHidden, dir: path.join(/*turbopackIgnore: true*/ dir, name), base: `${base}${name}/`, hiddenParent: hidden }))
       continue
     }
-    const file = path.join(dir, entry.name)
-    const { data, body } = parseFrontMatter(fs.readFileSync(file, 'utf8'))
+    const file = path.join(/*turbopackIgnore: true*/ dir, entry.name)
+    const { data, body } = parseFrontMatter(fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf8'))
     pages.push({
       route: name === 'index' ? base : `${base}${name}/`,
       file,
@@ -123,7 +125,7 @@ export function findPage(route) {
 
 /** The newest version in the changelog, e.g. "0.4.2". */
 export function latestVersion() {
-  const meta = readMeta(path.join(CONTENT_DIR, 'changelog'))
+  const meta = readMeta(path.join(/*turbopackIgnore: true*/ CONTENT_DIR, 'changelog'))
   const key = Object.keys(meta).find((k) => k !== 'index')
   if (!key) return undefined
   const label = typeof meta[key] === 'string' ? meta[key] : meta[key]?.title ?? key
