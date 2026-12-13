@@ -2,7 +2,7 @@ export default {
   logo: {
     image: {
       className: 'cyclemetry-navbar-logo-mark',
-      src: '/logo.png',
+      src: '/logo.svg',
       alt: 'Cyclemetry',
       width: 24,
       height: 24,
