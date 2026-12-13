@@ -1,0 +1,21 @@
+{
+  "elements": [
+    {"id": "label-dist-shadow", "type": "label", "text": "DISTANCE", "x": 167, "y": 697, "font_size": 84, "font": "Furore.otf", "color": "#111111", "opacity": 1},
+    {"id": "label-dist", "type": "label", "text": "DISTANCE", "x": 160, "y": 690, "font_size": 84, "font": "Furore.otf", "color": "#FFE600", "opacity": 1},
+    {"id": "value-distance-shadow", "type": "value", "value": "running_distance", "x": 174, "y": 934, "font_size": 230, "suffix_mode": "auto", "tabular_figures": true, "color": "#FF2E88", "decimal_rounding": 1, "font": "Furore.otf"},
+    {"id": "value-distance", "type": "value", "value": "running_distance", "x": 160, "y": 920, "font_size": 230, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 1, "font": "Furore.otf"},
+    {"id": "meter-progress", "type": "meter", "value": "distance", "x": 160, "y": 990, "width": 1080, "height": 96, "min": 0, "max": "max", "direction": "right", "gradient": ["#3DFF7A", "#FFE600", "#FF7A1A", "#FF2E88"], "background": "#111111", "background_opacity": 0.55, "segments": 16, "gap": 14, "radius": 10},
+    {"id": "label-climb-shadow", "type": "label", "text": "CLIMB", "x": 167, "y": 1267, "font_size": 72, "font": "Furore.otf", "color": "#111111", "opacity": 1},
+    {"id": "label-climb", "type": "label", "text": "CLIMB", "x": 160, "y": 1260, "font_size": 72, "font": "Furore.otf", "color": "#19E3FF", "opacity": 1},
+    {"id": "value-gain-shadow", "type": "value", "value": "running_elevation_gain", "x": 170, "y": 1400, "font_size": 124, "suffix_mode": "auto", "tabular_figures": true, "color": "#FF2E88", "decimal_rounding": 0, "font": "Furore.otf"},
+    {"id": "value-gain", "type": "value", "value": "running_elevation_gain", "x": 160, "y": 1390, "font_size": 124, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 0, "font": "Furore.otf"},
+    {"id": "label-time-shadow", "type": "label", "text": "TIME", "x": 907, "y": 1267, "font_size": 72, "font": "Furore.otf", "color": "#111111", "opacity": 1},
+    {"id": "label-time", "type": "label", "text": "TIME", "x": 900, "y": 1260, "font_size": 72, "font": "Furore.otf", "color": "#19E3FF", "opacity": 1},
+    {"id": "value-time-shadow", "type": "value", "value": "running_time", "x": 910, "y": 1400, "font_size": 124, "suffix_mode": "auto", "tabular_figures": true, "color": "#FF2E88", "time_format": "h m", "font": "Furore.otf"},
+    {"id": "value-time", "type": "value", "value": "running_time", "x": 900, "y": 1390, "font_size": 124, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "time_format": "h m", "font": "Furore.otf"},
+    {"id": "map-frame", "type": "rect", "x": 1400, "y": 600, "width": 600, "height": 600, "color": "#111111", "radius": 40, "rotation": 0, "fill_opacity": 0.55, "border_color": "#FFFFFF", "border_width": 14},
+    {"id": "plot-course-base", "type": "plot", "value": "course", "x": 1430, "y": 630, "width": 540, "height": 540, "margin": 0.1, "line": {"color": "#FFFFFF", "width": 16, "past_opacity": 0.35, "future_opacity": 0.35}},
+    {"id": "plot-course", "type": "plot", "value": "course", "x": 1430, "y": 630, "width": 540, "height": 540, "margin": 0.1, "line": {"color": "#19E3FF", "width": 24, "past_opacity": 1, "future_opacity": 0}, "point": {"color": "#FFE600", "weight": 2200, "edge_width": 0, "remove_edge_color": true}}
+  ],
+  "scene": {"width": 2160, "height": 3840, "fps": 30, "font": "Furore.otf", "font_size": 64, "color": "#FFFFFF", "opacity": 1, "target_duration": 5, "units": "imperial"}
+}

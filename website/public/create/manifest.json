@@ -2,7 +2,7 @@
   {
     "id": "strava",
     "name": "Year in Sport",
-    "blurb": "Distance, elevation, time, and your route — a recap card for Stories.",
+    "blurb": "Distance, elevation, and time in one line, with your route traced above.",
     "width": 2160,
     "height": 3840,
     "seconds": 3,
@@ -11,5 +11,60 @@
     ],
     "template": "/create/templates/strava/template.json",
     "preview": "/create/templates/strava/preview.jpg"
+  },
+  {
+    "id": "climb",
+    "name": "Climb Profile",
+    "blurb": "A glowing ridge line that heats up where the road got steep.",
+    "width": 2160,
+    "height": 3840,
+    "seconds": 5,
+    "fonts": [
+      "Geist-ExtraBoldItalic.ttf",
+      "Geist-SemiBold.ttf"
+    ],
+    "template": "/create/templates/climb/template.json",
+    "preview": "/create/templates/climb/preview.jpg"
+  },
+  {
+    "id": "route",
+    "name": "Route Map",
+    "blurb": "Your route drawn in neon while the miles count up.",
+    "width": 2160,
+    "height": 3840,
+    "seconds": 5,
+    "fonts": [
+      "Geist-ExtraBoldItalic.ttf",
+      "Geist-SemiBold.ttf"
+    ],
+    "template": "/create/templates/route/template.json",
+    "preview": "/create/templates/route/preview.jpg"
+  },
+  {
+    "id": "stickers",
+    "name": "Stickers",
+    "blurb": "Made for Stories: your route and stats on bright, stuck-on stickers.",
+    "width": 2160,
+    "height": 3840,
+    "seconds": 5,
+    "fonts": [
+      "Geist-ExtraBoldItalic.ttf",
+      "Geist-SemiBold.ttf"
+    ],
+    "template": "/create/templates/stickers/template.json",
+    "preview": "/create/templates/stickers/preview.jpg"
+  },
+  {
+    "id": "arcade",
+    "name": "Arcade",
+    "blurb": "Made for Reels: a retro game screen with a power bar and minimap.",
+    "width": 2160,
+    "height": 3840,
+    "seconds": 5,
+    "fonts": [
+      "Furore.otf"
+    ],
+    "template": "/create/templates/arcade/template.json",
+    "preview": "/create/templates/arcade/preview.jpg"
   }
 ]

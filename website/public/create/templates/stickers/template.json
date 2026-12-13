@@ -1,0 +1,21 @@
+{
+  "elements": [
+    {"id": "map-cut", "type": "rect", "x": 208, "y": 568, "width": 904, "height": 904, "color": "#FFFFFF", "radius": 132, "rotation": -6},
+    {"id": "map", "type": "rect", "x": 230, "y": 590, "width": 860, "height": 860, "color": "#FF4FA3", "radius": 110, "rotation": -6},
+    {"id": "plot-course-base", "type": "plot", "value": "course", "x": 290, "y": 615, "width": 720, "height": 720, "margin": 0.1, "line": {"color": "#FFFFFF", "width": 26, "past_opacity": 0.4, "future_opacity": 0.4}},
+    {"id": "plot-course", "type": "plot", "value": "course", "x": 290, "y": 615, "width": 720, "height": 720, "margin": 0.1, "line": {"color": "#FFFFFF", "width": 34, "past_opacity": 1, "future_opacity": 0}, "point": {"color": "#FFE14D", "weight": 3000, "edge_width": 0, "remove_edge_color": true}},
+    {"id": "pill-0-cut", "type": "rect", "x": 384, "y": 1374, "width": 1212, "height": 252, "color": "#FFFFFF", "radius": 80, "rotation": 0},
+    {"id": "pill-0", "type": "rect", "x": 400, "y": 1390, "width": 1180, "height": 220, "color": "#FFE14D", "radius": 64, "rotation": 0},
+    {"id": "label-0", "type": "label", "text": "rode", "x": 464, "y": 1538, "font_size": 96, "font": "Geist-SemiBold.ttf", "color": "#111111", "opacity": 1},
+    {"id": "value-0", "type": "value", "value": "running_distance", "x": 1520, "y": 1548, "font_size": 148, "suffix_mode": "auto", "tabular_figures": true, "color": "#111111", "decimal_rounding": 1, "font": "Geist-ExtraBoldItalic.ttf", "text_align": "right"},
+    {"id": "pill-1-cut", "type": "rect", "x": 154, "y": 1636, "width": 1432, "height": 252, "color": "#FFFFFF", "radius": 80, "rotation": 0},
+    {"id": "pill-1", "type": "rect", "x": 170, "y": 1652, "width": 1400, "height": 220, "color": "#2B5BFF", "radius": 64, "rotation": 0},
+    {"id": "label-1", "type": "label", "text": "climbed", "x": 234, "y": 1800, "font_size": 96, "font": "Geist-SemiBold.ttf", "color": "#FFFFFF", "opacity": 1},
+    {"id": "value-1", "type": "value", "value": "running_elevation_gain", "x": 1510, "y": 1810, "font_size": 148, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "decimal_rounding": 0, "font": "Geist-ExtraBoldItalic.ttf", "text_align": "right"},
+    {"id": "pill-2-cut", "type": "rect", "x": 544, "y": 1898, "width": 1032, "height": 252, "color": "#FFFFFF", "radius": 80, "rotation": 0},
+    {"id": "pill-2", "type": "rect", "x": 560, "y": 1914, "width": 1000, "height": 220, "color": "#111111", "radius": 64, "rotation": 0},
+    {"id": "label-2", "type": "label", "text": "in", "x": 624, "y": 2062, "font_size": 96, "font": "Geist-SemiBold.ttf", "color": "#FFFFFF", "opacity": 1},
+    {"id": "value-2", "type": "value", "value": "running_time", "x": 1500, "y": 2072, "font_size": 148, "suffix_mode": "auto", "tabular_figures": true, "color": "#FFFFFF", "time_format": "h m", "font": "Geist-ExtraBoldItalic.ttf", "text_align": "right", "dec": 0}
+  ],
+  "scene": {"width": 2160, "height": 3840, "fps": 30, "font": "Geist-ExtraBoldItalic.ttf", "font_size": 64, "color": "#FFFFFF", "opacity": 1, "target_duration": 5, "units": "imperial"}
+}

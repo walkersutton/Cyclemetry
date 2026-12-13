@@ -11,6 +11,22 @@
     "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/aaron/aaron.json"
   },
   {
+    "name": "arcade",
+    "displayName": "Arcade",
+    "design": null,
+    "previewUrl": "/templates/arcade/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/arcade",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/arcade/arcade.json"
+  },
+  {
+    "name": "climb",
+    "displayName": "Climb Profile",
+    "design": null,
+    "previewUrl": "/templates/climb/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/climb",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/climb/climb.json"
+  },
+  {
     "name": "crit",
     "displayName": "Crit",
     "design": {
@@ -52,6 +68,14 @@
     "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/norcal/norcal.json"
   },
   {
+    "name": "route",
+    "displayName": "Route Map",
+    "design": null,
+    "previewUrl": "/templates/route/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/route",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/route/route.json"
+  },
+  {
     "name": "safa",
     "displayName": "Safa",
     "design": {
@@ -61,6 +85,14 @@
     "previewUrl": "/templates/safa/preview.jpg",
     "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/safa",
     "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/safa/safa.json"
+  },
+  {
+    "name": "stickers",
+    "displayName": "Stickers",
+    "design": null,
+    "previewUrl": "/templates/stickers/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/stickers",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/stickers/stickers.json"
   },
   {
     "name": "strava",
