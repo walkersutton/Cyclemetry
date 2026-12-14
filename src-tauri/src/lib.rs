@@ -1,4 +1,5 @@
 mod activity;
+mod gopro;
 mod intervals;
 mod recent;
 mod render;
@@ -2725,6 +2726,7 @@ pub fn run() {
             intervals::intervals_disconnect,
             intervals::intervals_activities,
             intervals::intervals_import_activity,
+            gopro::backend_import_gopro_video,
         ])
         .setup(move |app| {
             // Init logging FIRST — if anything below panics/fails, we at least have a log.

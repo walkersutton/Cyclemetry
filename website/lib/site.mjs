@@ -34,7 +34,7 @@ export const CREATE_PAGE = {
 export const KEY_FACTS = [
   'Price: free and open source under the MIT license. No account, subscription, or upload; it runs on your own computer.',
   'Platforms: macOS (Apple Silicon and Intel), Windows, and Linux desktop apps, plus a browser version at https://cyclemetry.walkersutton.com/create/.',
-  'Ride data in: GPX, FIT, and TCX files from any bike computer or app (Garmin, Wahoo, Hammerhead, Strava, and others), or a direct import from Intervals.icu.',
+  'Ride data in: GPX, FIT, and TCX files from any bike computer or app (Garmin, Wahoo, Hammerhead, Strava, and others), a direct import from Intervals.icu, or the GPS track recorded inside a GoPro video (desktop app).',
   'Metrics: speed, power, W/kg, heart rate, cadence, elevation, gradient, temperature, gears, distance, time, a live route map, elevation and metric plots, and any custom numeric field the device recorded.',
   'Video out (desktop): a transparent overlay as ProRes 4444 or QuickTime Animation .mov for your editor, or a finished H.264 .mp4 with the overlay burned onto your footage. Templates are authored at 4K.',
   'Video out (browser): portrait clips up to 60 seconds as .mp4, or a PNG still, made on your device.',

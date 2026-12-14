@@ -375,6 +375,12 @@ fn detect_extension(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn sanitize_filename(name: &str) -> String {
+    clean_filename(name, "intervals-activity")
+}
+
+/// A name safe to save in the uploads dir: no path separators or characters
+/// Windows rejects, at most 80 characters, `fallback` when nothing is left.
+pub(crate) fn clean_filename(name: &str, fallback: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
@@ -385,16 +391,17 @@ fn sanitize_filename(name: &str) -> String {
         .collect();
     let trimmed = cleaned.trim().trim_matches('.').trim().to_string();
     let out: String = trimmed.chars().take(80).collect();
-    if out.is_empty() {
-        "intervals-activity".into()
-    } else {
-        out
-    }
+    if out.is_empty() { fallback.into() } else { out }
 }
 
 /// "2026-12-10 Morning Ride.fit", with " 2", " 3"… when a different file
 /// already has that name. Re-importing the same activity reuses its file.
-fn choose_filename(dir: &std::path::Path, stem: &str, ext: &str, bytes: &[u8]) -> String {
+pub(crate) fn choose_filename(
+    dir: &std::path::Path,
+    stem: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> String {
     for n in 1..1000 {
         let filename = if n == 1 {
             format!("{stem}.{ext}")

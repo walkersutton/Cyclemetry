@@ -10,6 +10,7 @@
     Activity,
     ChevronLeft,
     ChevronRight,
+    Video,
   } from 'lucide-svelte'
   import IntervalsConnectForm from '@/components/ui/IntervalsConnectForm.svelte'
   import SportIcon from '@/components/ui/SportIcon.svelte'
@@ -24,6 +25,7 @@
   let loadError = $state(null)
   let deleting = $state([])
   let opening = $state(false)
+  let importingGopro = $state(false)
   let sortMode = $state('recent')
 
   // Intervals.icu import: a personal API key (Settings → Developer Settings on
@@ -218,6 +220,37 @@
     }
   }
 
+  // GoPro GPS import: the camera records its own GPS track inside the video,
+  // so a ride filmed without a bike computer can still drive an overlay. The
+  // backend saves the track as a GPX next to the other activities, then the
+  // same video loads as the reference video; both are timed on the GoPro's
+  // GPS clock, so they line up without dragging the video band.
+  async function handleImportGopro() {
+    importingGopro = true
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [
+          {
+            name: 'GoPro video (MP4)',
+            extensions: dialogExtensions(['mp4', 'mov', '360']),
+          },
+        ],
+        title: 'Select GoPro Video',
+      })
+      if (!selected) return
+      const filename = await backend.importGoproVideo(selected)
+      await refresh()
+      await onload({ savedFilename: filename })
+      onclose()
+      await app.loadVideo(selected)
+    } catch (err) {
+      app.errorMessage = `GoPro GPS import failed: ${err?.message ?? err}`
+    } finally {
+      importingGopro = false
+    }
+  }
+
   async function handleLoadSaved(filename) {
     if (isActive(filename)) {
       onclose()
@@ -294,6 +327,19 @@
             </button>
           </Tooltip>
         {/if}
+        <Tooltip
+          content="Use the GPS track recorded inside a GoPro video"
+          side="bottom"
+        >
+          <button
+            onclick={handleImportGopro}
+            disabled={importingGopro}
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] border border-zinc-700 bg-zinc-900/70 px-2.5 py-1.5 text-[13px] font-medium text-zinc-300 transition-[color,background-color,border-color,scale] duration-150 ease-out enabled:active:scale-[0.97] hover:border-zinc-500 hover:bg-zinc-800/80 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Video size={14} />
+            {importingGopro ? 'Reading GPS…' : 'GoPro video'}
+          </button>
+        </Tooltip>
         <Tooltip
           content="Choose a GPX, FIT, or TCX activity file"
           side="bottom"

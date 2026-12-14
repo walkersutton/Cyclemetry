@@ -273,6 +273,14 @@ export const getActivityMetricRange = (
  */
 export const probeVideo = (path) => invoke('probe_video', { path })
 
+/**
+ * Read the GPS track recorded inside a GoPro video and save it as an activity.
+ * @param {string} path - absolute path to the original GoPro MP4
+ * @returns {Promise<string>} saved filename, loadable via loadSavedActivity
+ */
+export const importGoproVideo = (path) =>
+  invoke('backend_import_gopro_video', { path })
+
 /** @returns {Promise<string>} HTTP URL for streaming the video file */
 export const videoSrcUrl = (path) => invoke('video_src_url', { path })
 

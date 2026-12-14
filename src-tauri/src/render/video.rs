@@ -27,7 +27,22 @@ pub struct VideoProbe {
 pub fn probe(path: &str) -> Result<VideoProbe, String> {
     let mut probe = probe_raw(path)?;
     adjust_gopro_chapter_time(&mut probe);
+    use_gopro_gps_time(&mut probe, crate::gopro::gps_start_utc_ms(path));
     Ok(probe)
+}
+
+/// A GoPro that had a GPS lock records true UTC in its telemetry, while its
+/// container `creation_time` comes from the camera clock (usually local time
+/// stamped as UTC, and per recording rather than per chapter). Prefer the GPS
+/// time: it is right for every chapter and for any time zone, and it is the
+/// clock a GPS track imported from this same video is timed on.
+fn use_gopro_gps_time(probe: &mut VideoProbe, gps_start_ms: Option<i64>) {
+    use chrono::{DateTime, SecondsFormat};
+    let Some(start) = gps_start_ms.and_then(DateTime::from_timestamp_millis) else {
+        return;
+    };
+    probe.creation_time = Some(start.to_rfc3339_opts(SecondsFormat::Millis, true));
+    probe.creation_time_note = Some("recording start read from the GoPro's GPS clock".into());
 }
 
 fn probe_raw(path: &str) -> Result<VideoProbe, String> {
@@ -248,6 +263,20 @@ mod tests {
             width: 3840,
             height: 2160,
         }
+    }
+
+    #[test]
+    fn gopro_gps_time_replaces_camera_clock() {
+        let mut p = probe_named("GX020042.MP4");
+        use_gopro_gps_time(&mut p, None);
+        assert_eq!(
+            p.creation_time.as_deref(),
+            Some("2026-07-11T20:39:31.000000Z")
+        );
+        assert!(p.creation_time_note.is_none());
+        use_gopro_gps_time(&mut p, Some(1_783_784_371_250));
+        assert_eq!(p.creation_time.as_deref(), Some("2026-07-11T15:39:31.250Z"));
+        assert!(p.creation_time_note.unwrap().contains("GPS clock"));
     }
 
     #[test]
