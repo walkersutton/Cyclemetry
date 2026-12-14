@@ -1,14 +1,15 @@
 <script>
   import { formatTime, TOOLTIP_DELAY } from '@/lib/utils.js'
-  import { Play, Pause, SkipBack, SkipForward } from 'lucide-svelte'
-  import Tooltip from '@/components/ui/Tooltip.svelte'
   import {
-    clampTrim,
-    computeTrimDrag,
-    isTrimKey,
-    resolveTrimHandle,
-    trimFromKey,
-  } from '@/lib/trimDragMath.js'
+    GripVertical,
+    Play,
+    Pause,
+    SkipBack,
+    SkipForward,
+  } from 'lucide-svelte'
+  import Tooltip from '@/components/ui/Tooltip.svelte'
+  import VideoLane from './VideoLane.svelte'
+  import { clampTrim, moveRange } from '@/lib/trimDragMath.js'
 
   let {
     playhead = $bindable(0),
@@ -35,17 +36,18 @@
     // bar with two handles: race start (green) and race finish (checkered).
     lapGate = null,
     onlapgatechange,
-    // Full activity timeline duration in seconds for overlay trim brackets
+    // Full activity duration in seconds; bounds the clip-edge trims
     timelineDuration = 0,
     ontrimchange,
+    onmoverange, // ({ start, end }) when the whole clip is dragged
     onbegintrim,
     onendtrim,
+    // Show the reference video as a lane under the overlay clip
+    showVideo = false,
   } = $props()
 
   // Scrubbing is bounded to the overlay render window (start to end).
-  // The broader activity context and overlay window are visualized on the
-  // activity trim track above the scrub bar, as well as in the LeftSidebar
-  // and VideoAlignmentBar.
+  // The whole ride, with the overlay window on it, is in the LeftSidebar.
   function seek(s) {
     playhead = Math.max(start, Math.min(s, end))
     onseek?.(playhead)
@@ -161,136 +163,20 @@
   )
   let markerCss = $derived(`--cm-thumb: ${markerColor || '#ef4444'}`)
 
-  // ── Overlay trim handles (brackets) ────────────────────────────────────
-  let trimTrackEl = $state(null)
-  let trimDrag = $state(null)
-
-  let trimTotal = $derived(Math.max(0.0001, timelineDuration ?? 0))
-  let trimStartPct = $derived(
-    timelineDuration > 0
-      ? Math.max(0, Math.min(100, (start / trimTotal) * 100))
-      : 0,
-  )
-  let trimEndPct = $derived(
-    timelineDuration > 0
-      ? Math.max(0, Math.min(100, (end / trimTotal) * 100))
-      : 100,
-  )
-  let trimWindowWidthPct = $derived(Math.max(0, trimEndPct - trimStartPct))
-  let trimPlayheadPct = $derived(
-    timelineDuration > 0
-      ? Math.max(0, Math.min(100, (smoothPlayhead / trimTotal) * 100))
-      : 0,
-  )
-
-  let hoveredTrimHandle = $state(null)
-
-  function updateHoveredTrimHandle(clientX) {
-    if (!trimTrackEl || trimDrag) return
-    const rect = trimTrackEl.getBoundingClientRect()
-    hoveredTrimHandle = resolveTrimHandle({
-      handle: null,
-      clientX,
-      trackRect: rect,
-      start,
-      end,
-      total: timelineDuration,
-    })
-  }
-
-  function beginTrimDrag(handle, e) {
-    if (!trimTrackEl) return
-    e.preventDefault()
-    trimTrackEl.setPointerCapture(e.pointerId)
-    onbegintrim?.()
-    const rect = trimTrackEl.getBoundingClientRect()
-    const activeHandle = resolveTrimHandle({
-      handle,
-      clientX: e.clientX,
-      trackRect: rect,
-      start,
-      end,
-      total: timelineDuration,
-    })
-    const initial = activeHandle === 'start' ? start : end
-    trimDrag = {
-      handle: activeHandle,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      initial,
-      lastValue: initial,
-    }
-  }
-
-  function onTrimPointerMove(e) {
-    if (!trimDrag || e.pointerId !== trimDrag.pointerId) return
-    const res = computeTrimDrag({
-      handle: trimDrag.handle,
-      initial: trimDrag.initial,
-      startX: trimDrag.startX,
-      clientX: e.clientX,
-      trackWidth: trimTrackEl?.offsetWidth,
-      total: timelineDuration,
-      currentStart: start,
-      currentEnd: end,
-    })
-    if (res.value === trimDrag.lastValue) return
-    trimDrag.lastValue = res.value
-    ontrimchange?.(res.field, res.value)
-    seekToTrimEdge(res.value)
-  }
-
   // Follow the dragged edge with the preview. `seek` clamps to the start/end
   // props, which still hold the pre-change window until the parent re-renders,
   // so widening the window would leave the playhead one step behind.
-  // `res.value` is already inside the new window by construction.
+  // `value` is already inside the new window by construction.
   function seekToTrimEdge(value) {
     playhead = value
     onseek?.(value)
   }
 
-  let isTrimKeyBatch = false
-  function onTrimHandleKeydown(handle, e) {
-    const res = trimFromKey({
-      key: e.key,
-      shiftKey: e.shiftKey,
-      handle,
-      start,
-      end,
-      total: timelineDuration,
-    })
-    if (!res) return
-    e.preventDefault()
-    if (!isTrimKeyBatch) {
-      isTrimKeyBatch = true
-      onbegintrim?.()
-    }
-    ontrimchange?.(res.field, res.value)
-    seekToTrimEdge(res.value)
-  }
-
-  function onTrimHandleKeyup(e) {
-    if (e?.key && !isTrimKey(e.key)) return
-    if (isTrimKeyBatch) {
-      isTrimKeyBatch = false
-      onendtrim?.()
-    }
-  }
-
-  function endTrimDrag(e) {
-    if (!trimDrag) return
-    if (trimTrackEl?.hasPointerCapture(e.pointerId)) {
-      trimTrackEl.releasePointerCapture(e.pointerId)
-    }
-    onendtrim?.()
-    trimDrag = null
-  }
-
   // ── Editor timeline ────────────────────────────────────────────────────
-  // The main track is a zoomed view of the overlay window with a little ride
-  // on either side: a time ruler, the overlay as a clip block (drag its edges
-  // to trim), and a playhead line. The thin strip above it is the whole-ride
-  // overview, for big moves across a long activity.
+  // A zoomed view of the overlay window with a little ride on either side: a
+  // time ruler, the overlay as a clip block (drag its edges to trim, its
+  // label to move it), the reference video under it, and a playhead line. Whole-ride trimming lives in the left sidebar's Timeline
+  // section, so it isn't repeated here.
   const TICK_STEPS = [
     1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200,
   ]
@@ -374,13 +260,38 @@
     }
   }
 
+  function beginClipMove(e) {
+    beginClipTrim('move', e)
+    if (clipDrag) {
+      clipDrag.initial = start
+      clipDrag.playheadOffset = playhead - start
+    }
+  }
+
+  function moveClip(nextStart) {
+    const next = moveRange({ start, end, total: timelineDuration, nextStart })
+    if (next.start === start) return
+    onmoverange?.(next)
+    seekToTrimEdge(next.start + clipDrag.playheadOffset)
+    // Scroll the view along when the clip reaches its edge. The scale stays
+    // the same, so the clip still tracks the pointer.
+    const { a0, a1 } = frozenAxis
+    const shift = Math.min(0, next.start - a0) || Math.max(0, next.end - a1)
+    if (shift !== 0) frozenAxis = { a0: a0 + shift, a1: a1 + shift }
+  }
+
   function onTimelinePointerMove(e) {
     if (clipDrag && e.pointerId === clipDrag.pointerId) {
       const w = timelineEl?.offsetWidth || 1
+      if (clipDrag.handle === 'move') {
+        const dx = e.clientX - clipDrag.startX
+        moveClip(clipDrag.initial + (dx / w) * axisSpan)
+        return
+      }
       const next = Math.round(
         clipDrag.initial + ((e.clientX - clipDrag.startX) / w) * axisSpan,
       )
-      const res = clampTrim(clipDrag.handle, next, start, end, trimTotal)
+      const res = clampTrim(clipDrag.handle, next, start, end, timelineDuration)
       if (res.value === clipDrag.lastValue) return
       clipDrag.lastValue = res.value
       ontrimchange?.(res.field, res.value)
@@ -416,97 +327,17 @@
   }
 </script>
 
-<div class="flex flex-col gap-2.5 px-4 pt-2.5 pb-3 border-t border-white/[0.06]">
-  <!-- Ride overview: the whole activity, with the overlay window bracketed.
-       Drag a bracket for big moves across a long ride. -->
-  {#if timelineDuration > 0}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      bind:this={trimTrackEl}
-      class="relative h-3.5 select-none"
-      onpointermove={(e) => {
-        onTrimPointerMove(e)
-        updateHoveredTrimHandle(e.clientX)
-      }}
-      onpointerleave={() => {
-        hoveredTrimHandle = null
-      }}
-      onpointerup={endTrimDrag}
-      onpointercancel={endTrimDrag}
-      title="Overlay trim range: {formatTime(start)} → {formatTime(
-        end,
-      )} ({formatTime(timelineDuration)} total)"
-    >
-      <div
-        class="absolute inset-x-0 top-[6px] h-[2px] rounded-full bg-[#2a2a2a]"
-      ></div>
-      <div
-        class="absolute top-[5px] h-1 rounded-[2px] bg-white/25"
-        style="left: {trimStartPct}%; width: {trimWindowWidthPct}%"
-      ></div>
-      <div
-        class="absolute top-[4px] -translate-x-1/2 w-[2px] h-1.5 rounded-[1px] bg-primary pointer-events-none"
-        style="left: {trimPlayheadPct}%"
-      ></div>
-      <button
-        type="button"
-        role="slider"
-        aria-label="Overlay start"
-        aria-valuemin={0}
-        aria-valuemax={end - 1}
-        aria-valuenow={start}
-        aria-valuetext={formatTime(start)}
-        onpointerdown={(e) => beginTrimDrag('start', e)}
-        onkeydown={(e) => onTrimHandleKeydown('start', e)}
-        onkeyup={onTrimHandleKeyup}
-        onblur={onTrimHandleKeyup}
-        class="group absolute top-0 -translate-x-1/2 h-3.5 w-3 flex items-center justify-center cursor-ew-resize focus:outline-none {trimDrag?.handle ===
-        'start'
-          ? 'z-30'
-          : hoveredTrimHandle === 'start'
-            ? 'z-20'
-            : 'z-10'}"
-        style="left: {trimStartPct}%"
-        title="Overlay start: {formatTime(start)}"
-      >
-        <span
-          class="h-3.5 w-[3px] rounded-[2px] bg-zinc-100 transition-transform duration-[80ms] group-hover:scale-y-125 group-focus-visible:ring-1 group-focus-visible:ring-primary"
-        ></span>
-      </button>
-      <button
-        type="button"
-        role="slider"
-        aria-label="Overlay end"
-        aria-valuemin={start + 1}
-        aria-valuemax={timelineDuration}
-        aria-valuenow={end}
-        aria-valuetext={formatTime(end)}
-        onpointerdown={(e) => beginTrimDrag('end', e)}
-        onkeydown={(e) => onTrimHandleKeydown('end', e)}
-        onkeyup={onTrimHandleKeyup}
-        onblur={onTrimHandleKeyup}
-        class="group absolute top-0 -translate-x-1/2 h-3.5 w-3 flex items-center justify-center cursor-ew-resize focus:outline-none {trimDrag?.handle ===
-        'end'
-          ? 'z-30'
-          : hoveredTrimHandle === 'end'
-            ? 'z-20'
-            : 'z-10'}"
-        style="left: {trimEndPct}%"
-        title="Overlay end: {formatTime(end)}"
-      >
-        <span
-          class="h-3.5 w-[3px] rounded-[2px] bg-zinc-100 transition-transform duration-[80ms] group-hover:scale-y-125 group-focus-visible:ring-1 group-focus-visible:ring-primary"
-        ></span>
-      </button>
-    </div>
-  {/if}
-
+<div
+  class="flex flex-col gap-2.5 px-4 pt-2.5 pb-3 border-t border-white/[0.06]"
+>
   <!-- Timeline: ruler, the overlay as a clip block, playhead. Click or drag
        anywhere to scrub (clamped to the overlay); drag the clip's edges to
-       trim. Arrow keys step 1 s (Shift: 10 s). -->
+       trim, or its label to move it. Arrow keys step 1 s (Shift: 10 s). -->
   <div
     bind:this={timelineEl}
-    class="relative h-12 select-none cursor-pointer overflow-hidden rounded-[4px] focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/60"
+    class="relative {showVideo
+      ? 'h-[72px]'
+      : 'h-12'} select-none cursor-pointer overflow-hidden rounded-[4px] focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/60"
     role="slider"
     tabindex="0"
     aria-label="Playhead"
@@ -550,11 +381,28 @@
           style={`left: ${duration > 0 ? ((s - start) / duration) * 100 : 0}%`}
         ></div>
       {/each}
-      <div
-        class="absolute inset-y-0 left-3.5 right-3.5 flex items-center truncate text-[11px] font-medium text-zinc-200"
+    </div>
+
+    <!-- Clip label: drag to move the whole overlay along the ride -->
+    <div
+      class="absolute top-5 h-7 pl-3.5 pr-3.5 flex items-center pointer-events-none"
+      style="left: {clipLeftPct}%; width: {clipWidthPct}%"
+    >
+      <button
+        type="button"
+        tabindex="-1"
+        aria-hidden="true"
+        disabled={!canTrim}
+        onpointerdown={beginClipMove}
+        class="pointer-events-auto flex h-5 min-w-0 items-center gap-0.5 rounded-[4px] pr-1.5 text-[11px] font-medium text-zinc-200 transition-colors duration-[80ms] hover:bg-white/10 focus:outline-none {clipDrag?.handle ===
+        'move'
+          ? 'cursor-grabbing bg-white/10'
+          : 'cursor-grab'}"
+        title="Drag to move the overlay along the ride"
       >
-        Overlay · {formatTime(duration)}
-      </div>
+        <GripVertical size={12} class="shrink-0 text-zinc-400" />
+        <span class="truncate">Overlay · {formatTime(duration)}</span>
+      </button>
     </div>
 
     <!-- Clip edges: drag to trim -->
@@ -587,6 +435,10 @@
       </button>
     {/if}
 
+    {#if showVideo}
+      <VideoLane {axis} {start} />
+    {/if}
+
     <!-- Playhead -->
     <div
       class="absolute top-3 -translate-x-1/2 w-2.5 h-2 rounded-[2px] bg-zinc-50 pointer-events-none"
@@ -601,136 +453,137 @@
   <!-- Reference bars below span the overlay window, so they line up under
        the clip block above. -->
   {#if hasReferenceBars}
-  <div
-    class="flex flex-col gap-2"
-    style="margin-left: {clipLeftPct}%; width: {clipWidthPct}%"
-  >
-    <!-- Distance reference bar — visible only when a distance element with reference='until_custom' is selected.
+    <div
+      class="flex flex-col gap-2"
+      style="margin-left: {clipLeftPct}%; width: {clipWidthPct}%"
+    >
+      <!-- Distance reference bar — visible only when a distance element with reference='until_custom' is selected.
          Bar spans the overlay window's distance range; the whole bar IS the overlay. -->
-    {#if distanceInfo && customDistanceM !== null}
-      <div class="relative h-5 flex items-center">
-        <div class="relative w-full h-full flex items-center">
-          <div
-            class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
-          ></div>
-          <input
-            type="range"
-            min={distOverlayStart}
-            max={distOverlayEnd}
-            step={10}
-            value={customDistanceM}
-            oninput={onDistanceScrub}
-            style="--cm-thumb: #f59e0b"
-            class="cm-slider absolute inset-x-0 h-full w-full"
-            title="Custom distance reference: {customDistanceM >= 1000
-              ? (customDistanceM / 1000).toFixed(1) + ' km'
-              : Math.round(customDistanceM) + ' m'}"
-          />
+      {#if distanceInfo && customDistanceM !== null}
+        <div class="relative h-5 flex items-center">
+          <div class="relative w-full h-full flex items-center">
+            <div
+              class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
+            ></div>
+            <input
+              type="range"
+              min={distOverlayStart}
+              max={distOverlayEnd}
+              step={10}
+              value={customDistanceM}
+              oninput={onDistanceScrub}
+              style="--cm-thumb: #f59e0b"
+              class="cm-slider absolute inset-x-0 h-full w-full"
+              title="Custom distance reference: {customDistanceM >= 1000
+                ? (customDistanceM / 1000).toFixed(1) + ' km'
+                : Math.round(customDistanceM) + ' m'}"
+            />
+          </div>
         </div>
-      </div>
-    {/if}
+      {/if}
 
-    <!-- Time reference bar — visible when a time element with reference='until_custom'/'since_custom' is selected.
+      <!-- Time reference bar — visible when a time element with reference='until_custom'/'since_custom' is selected.
          Bar spans 0 → overlay duration in seconds. -->
-    {#if customTimeS !== null}
-      <div class="relative h-5 flex items-center">
-        <div class="relative w-full h-full flex items-center">
-          <div
-            class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
-          ></div>
-          <input
-            type="range"
-            min={0}
-            max={duration}
-            step={1}
-            value={customTimeS}
-            oninput={onTimeScrub}
-            style="--cm-thumb: #10b981"
-            class="cm-slider absolute inset-x-0 h-full w-full"
-            title="Custom time reference: {formatTime(customTimeS)}"
-          />
+      {#if customTimeS !== null}
+        <div class="relative h-5 flex items-center">
+          <div class="relative w-full h-full flex items-center">
+            <div
+              class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
+            ></div>
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={1}
+              value={customTimeS}
+              oninput={onTimeScrub}
+              style="--cm-thumb: #10b981"
+              class="cm-slider absolute inset-x-0 h-full w-full"
+              title="Custom time reference: {formatTime(customTimeS)}"
+            />
+          </div>
         </div>
-      </div>
-    {/if}
+      {/if}
 
-    <!-- Race bar — visible when a lap-metric element is selected. Two handles
+      <!-- Race bar — visible when a lap-metric element is selected. Two handles
          on one track: race start (green, defines the start/finish line's
          position) and race finish (checkered). The inputs are stacked with
          pointer-events routed to the thumbs only, so each handle drags
          independently; dragging also scrubs the preview to that moment. -->
-    {#if lapGate}
-      <div class="relative h-5 flex items-center">
-        <div class="relative w-full h-full flex items-center">
-          <div
-            class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
-          ></div>
-          <!-- Race window highlight between the handles -->
-          <div
-            class="absolute h-1 rounded-full bg-emerald-500/25"
-            style="left: {Math.max(
-              0,
-              Math.min(lapStartPct, 100),
-            )}%; width: {Math.max(
-              0,
-              Math.min(lapEndPct, 100) - Math.max(0, Math.min(lapStartPct, 100)),
-            )}%"
-          ></div>
-          <input
-            type="range"
-            min={start}
-            max={end}
-            step={0.1}
-            value={Math.max(start, Math.min(lapGate.start, end))}
-            oninput={onLapStartScrub}
-            style="--cm-thumb: #22c55e"
-            class="cm-slider lap-handle absolute inset-x-0 h-full w-full"
-            title="Race start: {formatTime(
-              lapGate.start - start,
-            )} — drag to the moment you first cross the line"
-            aria-label="Race start"
-          />
-          <input
-            type="range"
-            min={start}
-            max={end}
-            step={0.1}
-            value={Math.max(start, Math.min(lapGate.end, end))}
-            oninput={onLapEndScrub}
-            class="cm-slider lap-handle marker-checkered absolute inset-x-0 h-full w-full"
-            title="Race finish: {formatTime(
-              lapGate.end - start,
-            )} — drag to the final crossing"
-            aria-label="Race finish"
-          />
+      {#if lapGate}
+        <div class="relative h-5 flex items-center">
+          <div class="relative w-full h-full flex items-center">
+            <div
+              class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
+            ></div>
+            <!-- Race window highlight between the handles -->
+            <div
+              class="absolute h-1 rounded-full bg-emerald-500/25"
+              style="left: {Math.max(
+                0,
+                Math.min(lapStartPct, 100),
+              )}%; width: {Math.max(
+                0,
+                Math.min(lapEndPct, 100) -
+                  Math.max(0, Math.min(lapStartPct, 100)),
+              )}%"
+            ></div>
+            <input
+              type="range"
+              min={start}
+              max={end}
+              step={0.1}
+              value={Math.max(start, Math.min(lapGate.start, end))}
+              oninput={onLapStartScrub}
+              style="--cm-thumb: #22c55e"
+              class="cm-slider lap-handle absolute inset-x-0 h-full w-full"
+              title="Race start: {formatTime(
+                lapGate.start - start,
+              )} — drag to the moment you first cross the line"
+              aria-label="Race start"
+            />
+            <input
+              type="range"
+              min={start}
+              max={end}
+              step={0.1}
+              value={Math.max(start, Math.min(lapGate.end, end))}
+              oninput={onLapEndScrub}
+              class="cm-slider lap-handle marker-checkered absolute inset-x-0 h-full w-full"
+              title="Race finish: {formatTime(
+                lapGate.end - start,
+              )} — drag to the final crossing"
+              aria-label="Race finish"
+            />
+          </div>
         </div>
-      </div>
-    {/if}
+      {/if}
 
-    <!-- Course marker bar — visible when editing a selected map marker.
+      <!-- Course marker bar — visible when editing a selected map marker.
          Same axis as the distance bar. -->
-    {#if distanceInfo && markerDistanceM !== null}
-      <div class="relative h-5 flex items-center">
-        <div class="relative w-full h-full flex items-center">
-          <div
-            class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
-          ></div>
-          <input
-            type="range"
-            min={distOverlayStart}
-            max={distOverlayEnd}
-            step={10}
-            value={markerDistanceM}
-            oninput={onMarkerScrub}
-            style={markerCss}
-            class="cm-slider {markerShapeClass} absolute inset-x-0 h-full w-full"
-            title="Course marker: {markerDistanceM >= 1000
-              ? (markerDistanceM / 1000).toFixed(1) + ' km'
-              : Math.round(markerDistanceM) + ' m'}"
-          />
+      {#if distanceInfo && markerDistanceM !== null}
+        <div class="relative h-5 flex items-center">
+          <div class="relative w-full h-full flex items-center">
+            <div
+              class="absolute inset-x-0 h-1 rounded-full bg-[var(--panel3)]"
+            ></div>
+            <input
+              type="range"
+              min={distOverlayStart}
+              max={distOverlayEnd}
+              step={10}
+              value={markerDistanceM}
+              oninput={onMarkerScrub}
+              style={markerCss}
+              class="cm-slider {markerShapeClass} absolute inset-x-0 h-full w-full"
+              title="Course marker: {markerDistanceM >= 1000
+                ? (markerDistanceM / 1000).toFixed(1) + ' km'
+                : Math.round(markerDistanceM) + ' m'}"
+            />
+          </div>
         </div>
-      </div>
-    {/if}
-  </div>
+      {/if}
+    </div>
   {/if}
 
   <!-- Controls row -->
@@ -790,6 +643,7 @@
     {/if}
   </div>
 </div>
+
 <style>
   /* Course-marker thumb shape variants. These ride on top of the shared
      `.cm-slider` grip (global index.css) and only override its shape so the

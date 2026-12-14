@@ -10,7 +10,6 @@
   import WysiwygLayer from '../canvas/WysiwygLayer.svelte'
   import PlaybackControls from '../canvas/PlaybackControls.svelte'
   import RiderWeightPrompt from '../ui/RiderWeightPrompt.svelte'
-  import VideoAlignmentBar from '../canvas/VideoAlignmentBar.svelte'
   import { videoStartOnAxis } from '@/lib/videoAlignment.js'
   import { isLapMetric } from '@/lib/elementTypes.js'
   import * as backend from '@/api/backend.js'
@@ -1216,11 +1215,6 @@
     {/if}
   </div>
 
-  <!-- Video alignment bar — always shown when a valid video is loaded -->
-  {#if app.config && app.hasActivity && app.video && !app.video.missing}
-    <VideoAlignmentBar />
-  {/if}
-
   <!-- Playback controls — only shown once a template and activity are loaded -->
   {#if app.config && app.hasActivity}
     <PlaybackControls
@@ -1229,6 +1223,8 @@
       end={sceneEnd}
       timelineDuration={app.timelineDuration}
       ontrimchange={(field, val) => app.updateScene({ [field]: val })}
+      onmoverange={(range) => app.updateScene(range)}
+      showVideo={!!app.video && !app.video.missing && app.video.duration > 0}
       onbegintrim={() => app.beginEditBatch()}
       onendtrim={() => app.endEditBatch()}
       bind:playing
