@@ -29,6 +29,7 @@
   import {
     Activity,
     AlertTriangle,
+    ArrowDownToLine,
     ChevronDown,
     Clock,
     Eye,
@@ -36,7 +37,6 @@
     Film,
     LayoutGrid,
     Monitor,
-    Play,
     RotateCcw,
     Save,
     Sparkles,
@@ -1147,16 +1147,16 @@
           <Button
             onclick={handleRender}
             disabled={!app.config || !app.hasActivity}
-            class="h-[34px] gap-1.5 min-w-[104px] rounded-lg px-4 font-semibold text-white
-                   shadow-[0_4px_14px_-4px_rgba(220,20,60,0.6)] hover:bg-[var(--accent-hover)]
-                   disabled:bg-primary/25 disabled:text-white/60 disabled:opacity-100 disabled:shadow-none
+            class="h-8 gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium text-white
+                   hover:bg-[var(--accent-hover)] active:bg-[var(--accent-dim)]
+                   disabled:bg-primary/25 disabled:text-white/60 disabled:opacity-100
                    {onboardingStep === 0 && !hasRenderedOnce
               ? 'onboarding-glow'
               : ''}"
             size="sm"
           >
-            <Play size={13} fill="currentColor" strokeWidth={0} />
-            Render Video
+            <ArrowDownToLine size={14} strokeWidth={2} />
+            Export
           </Button>
         </Tooltip>
       {/if}
