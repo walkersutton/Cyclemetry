@@ -1178,7 +1178,7 @@
             </svg>
           </button>
 
-          <!-- Step 3 — Render (dimmed) -->
+          <!-- Step 3 — Export (dimmed) -->
           <div
             class="onboarding-card w-[196px] rounded-2xl border border-white/[0.06] bg-[var(--panel2)]
                       p-[22px] flex flex-col items-center gap-3.5 text-center opacity-40 cursor-default"
@@ -1190,7 +1190,7 @@
             >
             <div class="flex flex-col gap-1">
               <p class="text-[15px] font-semibold text-zinc-400">
-                Render Video
+                Export Video
               </p>
               <p class="text-xs text-zinc-600 leading-relaxed">
                 Export the overlay to a file

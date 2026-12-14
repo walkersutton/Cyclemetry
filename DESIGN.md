@@ -33,7 +33,7 @@
 - **Dim:** `#6F6F6F` — icon defaults, tertiary text
 - **Muted:** `#A7A7A7` — secondary text, labels, placeholders
 - **Primary text:** `#FAFAFA`
-- **Accent:** `#DC143C` — Crimson. Used only for: active element states, primary CTAs (Render is solid crimson with a soft glow), selected rows. Not for errors. Not scattered.
+- **Accent:** `#DC143C` — Crimson. Used only for: active element states, primary CTAs (Export is solid crimson, no glow), the played part of the overlay clip on the timeline, selected rows. Not for errors. Not scattered.
 - **Accent hover:** `#F04060` — hover state for solid-crimson buttons and links
 - **Accent dim:** `#7F0A22` — pressed accent backgrounds
 - **Success:** `#22C55E` — saved state, render complete
@@ -89,3 +89,4 @@ The left sidebar is always about the whole overlay, broadest first: when, how it
 | 2026-07-10 | "Faithful Spotify" shell redesign | Solid `#000` canvas with `#121212` panels floating on 8px gaps replaces bordered zones; controls are filled (`#1C1C1C`), not outlined; Render CTA is solid crimson with glow; soft crimson wash behind the preview. From claude.ai/design project "Cyclemetry Redesign" (option 1a). |
 | 2026-10-11 | Drop the crimson canvas wash | The area behind the preview is the plain panel color; the red-to-black glow distracted from the overlay being edited |
 | 2026-12-11 | Left sidebar sorted into Timeline / Style / Elements | Settings had been added wherever there was room. Each one now has a place decided by what it changes (see "Where a setting goes") |
+| 2026-12-13 | Editor-style playback timeline; Export button without glow | The music-player look (two crimson tracks, big white circle play) didn't suit a video tool. Playback is now a whole-ride overview strip over a zoomed timeline (ruler, overlay as a clip block with trim edges, playhead line), with a small filled play button and the timecode on the left. The header CTA reads Export with a download icon, 32px tall like the other header controls, no glow. |
