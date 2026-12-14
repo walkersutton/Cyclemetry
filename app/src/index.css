@@ -283,7 +283,9 @@ body {
      --cm-track  unfilled-track color
      --pct       filled-track extent (filled variant only)
    Add `.cm-slider--filled` to render the progress gradient; bare sliders
-   leave the track transparent and layer their own background bar behind. */
+   leave the track transparent and layer their own background bar behind.
+   `.cm-grip` is the same grip for sliders built from buttons (two-handled
+   ranges), so every slider handle has one shape. */
 .cm-slider {
   appearance: none;
   -webkit-appearance: none;
@@ -309,9 +311,12 @@ body {
 .cm-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
+  margin-top: -8px;
+}
+.cm-slider::-webkit-slider-thumb,
+.cm-grip {
   width: 12px;
   height: 18px;
-  margin-top: -8px;
   border-radius: 6px;
   background: var(--cm-thumb, var(--cm-fill, var(--primary)));
   border: 1px solid #050505;
@@ -319,6 +324,7 @@ body {
   cursor: pointer;
   transition: transform 80ms ease-out;
 }
-.cm-slider::-webkit-slider-thumb:hover {
+.cm-slider::-webkit-slider-thumb:hover,
+.cm-grip:hover {
   transform: scale(1.1);
 }

@@ -362,7 +362,7 @@ export function createAppState() {
       // Auto-align: if the camera's wall clock places the video inside the
       // activity period, trust it (offset = 0); otherwise snap the video's
       // first frame to the current overlay window start, so the user sees
-      // it immediately on the alignment bar.
+      // it immediately on the timeline.
       const initialOffset = wallClockApplicable(
         gpxStartTime,
         draft,
