@@ -5,8 +5,9 @@ import {
   clampTrim,
   computeTrimDrag,
   isTrimKey,
+  moveRange,
   nudgeTrim,
-  resolveTrimHandle,
+  setRangeBound,
   trimFromKey,
 } from './trimDragMath.js'
 
@@ -338,51 +339,66 @@ describe('trimFromKey', () => {
   })
 })
 
-describe('resolveTrimHandle', () => {
-  const trackRect = { left: 100, width: 800 }
-  const total = 14400 // 4 hour ride
-  const start = 0
-  const end = 60 // 60s overlay window (3.33px wide)
-
-  it('picks start handle when clicking left of midpoint during overlap', () => {
-    // startPx = 100 + 0 = 100
-    // endPx = 100 + (60 / 14400) * 800 = 103.33
-    // midPx = 101.67
-    const picked = resolveTrimHandle({
-      handle: 'end', // even if DOM clicked on end
-      clientX: 101, // left of midpoint
-      trackRect,
-      start,
-      end,
-      total,
-      thresholdPx: 16,
+describe('moveRange', () => {
+  const range = { start: 10, end: 70, total: 3600 }
+  it('keeps the length', () => {
+    assert.deepEqual(moveRange({ ...range, nextStart: 1800.4 }), {
+      start: 1800,
+      end: 1860,
     })
-    assert.equal(picked, 'start')
   })
-
-  it('picks end handle when clicking right of midpoint during overlap', () => {
-    const picked = resolveTrimHandle({
-      handle: 'start', // even if DOM clicked on start
-      clientX: 102.5, // right of midpoint
-      trackRect,
-      start,
-      end,
-      total,
-      thresholdPx: 16,
-    })
-    assert.equal(picked, 'end')
-  })
-
-  it('keeps targeted handle when handles are far apart', () => {
-    const picked = resolveTrimHandle({
-      handle: 'start',
-      clientX: 100,
-      trackRect,
+  it('stops at both ends of the ride', () => {
+    assert.deepEqual(moveRange({ ...range, nextStart: -50 }), {
       start: 0,
-      end: 7200, // half of total (400px apart)
-      total,
-      thresholdPx: 16,
+      end: 60,
     })
-    assert.equal(picked, 'start')
+    assert.deepEqual(moveRange({ ...range, nextStart: 9999 }), {
+      start: 3540,
+      end: 3600,
+    })
+  })
+  it('leaves a whole-ride range in place', () => {
+    assert.deepEqual(
+      moveRange({ start: 0, end: 99.5, total: 99.5, nextStart: 20 }),
+      { start: 0, end: 99.5 },
+    )
+  })
+})
+
+describe('setRangeBound', () => {
+  const range = { start: 100, end: 160, total: 3600 }
+  it('sets one end when the range stays valid', () => {
+    assert.deepEqual(setRangeBound({ ...range, field: 'start', value: 120 }), {
+      start: 120,
+      end: 160,
+    })
+    assert.deepEqual(setRangeBound({ ...range, field: 'end', value: 9999 }), {
+      start: 100,
+      end: 3600,
+    })
+  })
+  it('moves the range when a start lands past the end', () => {
+    assert.deepEqual(setRangeBound({ ...range, field: 'start', value: 1800 }), {
+      start: 1800,
+      end: 1860,
+    })
+  })
+  it('moves the range when an end lands before the start', () => {
+    assert.deepEqual(setRangeBound({ ...range, field: 'end', value: 80 }), {
+      start: 20,
+      end: 80,
+    })
+  })
+  it('can repair a range that is already invalid', () => {
+    assert.deepEqual(
+      setRangeBound({
+        field: 'end',
+        value: 90,
+        start: 50,
+        end: 40,
+        total: 100,
+      }),
+      { start: 50, end: 90 },
+    )
   })
 })

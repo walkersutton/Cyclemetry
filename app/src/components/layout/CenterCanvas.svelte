@@ -10,7 +10,6 @@
   import WysiwygLayer from '../canvas/WysiwygLayer.svelte'
   import PlaybackControls from '../canvas/PlaybackControls.svelte'
   import RiderWeightPrompt from '../ui/RiderWeightPrompt.svelte'
-  import VideoAlignmentBar from '../canvas/VideoAlignmentBar.svelte'
   import { videoStartOnAxis } from '@/lib/videoAlignment.js'
   import { isLapMetric } from '@/lib/elementTypes.js'
   import * as backend from '@/api/backend.js'
@@ -1178,7 +1177,7 @@
             </svg>
           </button>
 
-          <!-- Step 3 — Render (dimmed) -->
+          <!-- Step 3 — Export (dimmed) -->
           <div
             class="onboarding-card w-[196px] rounded-2xl border border-white/[0.06] bg-[var(--panel2)]
                       p-[22px] flex flex-col items-center gap-3.5 text-center opacity-40 cursor-default"
@@ -1190,7 +1189,7 @@
             >
             <div class="flex flex-col gap-1">
               <p class="text-[15px] font-semibold text-zinc-400">
-                Render Video
+                Export Video
               </p>
               <p class="text-xs text-zinc-600 leading-relaxed">
                 Export the overlay to a file
@@ -1216,11 +1215,6 @@
     {/if}
   </div>
 
-  <!-- Video alignment bar — always shown when a valid video is loaded -->
-  {#if app.config && app.hasActivity && app.video && !app.video.missing}
-    <VideoAlignmentBar />
-  {/if}
-
   <!-- Playback controls — only shown once a template and activity are loaded -->
   {#if app.config && app.hasActivity}
     <PlaybackControls
@@ -1229,6 +1223,8 @@
       end={sceneEnd}
       timelineDuration={app.timelineDuration}
       ontrimchange={(field, val) => app.updateScene({ [field]: val })}
+      onmoverange={(range) => app.updateScene(range)}
+      showVideo={!!app.video && !app.video.missing && app.video.duration > 0}
       onbegintrim={() => app.beginEditBatch()}
       onendtrim={() => app.endEditBatch()}
       bind:playing

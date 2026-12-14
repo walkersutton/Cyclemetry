@@ -6,7 +6,8 @@
   import {
     computeTrimDrag,
     isTrimKey,
-    resolveTrimHandle,
+    moveRange,
+    setRangeBound,
     trimFromKey,
   } from '@/lib/trimDragMath.js'
   import { SCOPES } from '@/lib/scopes.js'
@@ -85,41 +86,16 @@
   // ── Mini GPX track (overlay-start / overlay-end handles) ────────────────
   let trackEl = $state(null)
   let drag = $state(null)
-  let hoveredSidebarHandle = $state(null)
-
-  function updateHoveredSidebarHandle(clientX) {
-    if (!trackEl || drag) return
-    const rect = trackEl.getBoundingClientRect()
-    hoveredSidebarHandle = resolveTrimHandle({
-      handle: null,
-      clientX,
-      trackRect: rect,
-      start: app.config?.scene?.start ?? 0,
-      end: app.config?.scene?.end ?? app.timelineDuration,
-      total: app.timelineDuration,
-    })
-  }
 
   function beginDrag(handle, e) {
     if (!trackEl) return
     e.preventDefault()
+    e.stopPropagation()
     trackEl.setPointerCapture(e.pointerId)
     app.beginEditBatch()
-    const rect = trackEl.getBoundingClientRect()
-    const activeHandle = resolveTrimHandle({
-      handle,
-      clientX: e.clientX,
-      trackRect: rect,
-      start: app.config?.scene?.start ?? 0,
-      end: app.config?.scene?.end ?? app.timelineDuration,
-      total: app.timelineDuration,
-    })
-    const initial =
-      activeHandle === 'start'
-        ? (app.config?.scene?.start ?? 0)
-        : (app.config?.scene?.end ?? app.timelineDuration)
+    const initial = handle === 'start' ? rangeStart : rangeEnd
     drag = {
-      handle: activeHandle,
+      handle,
       pointerId: e.pointerId,
       startX: e.clientX,
       initial,
@@ -127,8 +103,72 @@
     }
   }
 
+  // Slide the whole range, carrying the playhead along so the preview shows
+  // the same spot within the overlay.
+  function moveRangeTo(nextStart) {
+    const next = moveRange({
+      start: rangeStart,
+      end: rangeEnd,
+      total: app.timelineDuration,
+      nextStart,
+    })
+    const delta = next.start - rangeStart
+    if (delta === 0) return
+    app.updateScene(next)
+    app.selectedSecond += delta
+  }
+
+  function beginMove(e) {
+    if (e.button !== 0 || !trackEl) return
+    e.preventDefault()
+    e.stopPropagation()
+    trackEl.setPointerCapture(e.pointerId)
+    app.beginEditBatch()
+    drag = {
+      handle: 'move',
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      initial: rangeStart,
+    }
+  }
+
+  // Pressing the empty part of the track brings the range there, and the same
+  // press can keep dragging it. This is how a range too short to grab moves.
+  function onTrackPointerDown(e) {
+    if (e.button !== 0 || !trackEl || rangeEnd <= rangeStart) return
+    const rect = trackEl.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const t = ((e.clientX - rect.left) / rect.width) * app.timelineDuration
+    app.beginEditBatch()
+    moveRangeTo(t - (rangeEnd - rangeStart) / 2)
+    beginMove(e)
+  }
+
+  function onRangeKeydown(e) {
+    const step = e.shiftKey ? 10 : 1
+    let next
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = rangeStart - step
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp')
+      next = rangeStart + step
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = app.timelineDuration
+    else return
+    e.preventDefault()
+    if (!isSidebarKeyBatch) {
+      isSidebarKeyBatch = true
+      app.beginEditBatch()
+    }
+    moveRangeTo(next)
+  }
+
   function onTrackPointerMove(e) {
     if (!drag || e.pointerId !== drag.pointerId) return
+    if (drag.handle === 'move') {
+      const w = trackEl?.offsetWidth || 1
+      const dx = e.clientX - drag.startX
+      moveRangeTo(drag.initial + (dx / w) * app.timelineDuration)
+      return
+    }
     const res = computeTrimDrag({
       handle: drag.handle,
       initial: drag.initial,
@@ -189,9 +229,15 @@
   let rangeEnd = $derived(app.config?.scene?.end ?? app.timelineDuration)
 
   function setBound(field, seconds) {
-    const next = Math.min(Math.max(0, seconds), app.timelineDuration)
-    app.updateScene({ [field]: next })
-    return next
+    const next = setRangeBound({
+      field,
+      value: seconds,
+      start: rangeStart,
+      end: rangeEnd,
+      total: app.timelineDuration,
+    })
+    app.updateScene(next)
+    return next[field]
   }
 
   function onBoundKeydown(field, current, e) {
@@ -239,68 +285,75 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         bind:this={trackEl}
-        class="relative h-5 select-none"
-        onpointermove={(e) => {
-          onTrackPointerMove(e)
-          updateHoveredSidebarHandle(e.clientX)
-        }}
-        onpointerleave={() => {
-          hoveredSidebarHandle = null
-        }}
+        class="relative mx-[18px] h-5 select-none cursor-pointer"
+        title="Click or drag to move the range"
+        onpointerdown={onTrackPointerDown}
+        onpointermove={onTrackPointerMove}
         onpointerup={endTrackDrag}
         onpointercancel={endTrackDrag}
       >
         <div
-          class="absolute inset-x-0 top-2 h-1 rounded-full bg-[var(--panel3)]"
+          class="absolute -inset-x-[18px] top-2 h-1 rounded-full bg-[var(--panel3)] pointer-events-none"
         ></div>
+        <!-- The handles sit outside the range and the middle has a minimum
+             width, so a short range on a long ride can still be moved or
+             trimmed instead of the handles piling up on each other. -->
         <div
-          class="absolute top-2 h-1 bg-primary/70 rounded-full"
-          style="left: {startPct}%; width: {endPct - startPct}%"
-        ></div>
-        <button
-          type="button"
-          role="slider"
-          aria-label="Overlay start"
-          aria-valuemin={0}
-          aria-valuemax={end - 1}
-          aria-valuenow={start}
-          aria-valuetext={secToTimecode(start)}
-          onpointerdown={(e) => beginDrag('start', e)}
-          onkeydown={(e) => onSidebarHandleKeydown('start', e)}
-          onkeyup={onSidebarHandleKeyup}
-          onblur={onSidebarHandleKeyup}
-          class="absolute top-0 -translate-x-1/2 h-5 w-3 rounded-sm
-                 bg-primary border border-zinc-950 cursor-ew-resize
-                 hover:scale-110 focus:outline-none focus:ring-1 focus:ring-white transition-transform {drag?.handle ===
-          'start'
-            ? 'z-30'
-            : hoveredSidebarHandle === 'start'
-              ? 'z-20'
-              : 'z-10'}"
-          style="left: {startPct}%"
-        ></button>
-        <button
-          type="button"
-          role="slider"
-          aria-label="Overlay end"
-          aria-valuemin={start + 1}
-          aria-valuemax={total}
-          aria-valuenow={end}
-          aria-valuetext={secToTimecode(end)}
-          onpointerdown={(e) => beginDrag('end', e)}
-          onkeydown={(e) => onSidebarHandleKeydown('end', e)}
-          onkeyup={onSidebarHandleKeyup}
-          onblur={onSidebarHandleKeyup}
-          class="absolute top-0 -translate-x-1/2 h-5 w-3 rounded-sm
-                 bg-primary border border-zinc-950 cursor-ew-resize
-                 hover:scale-110 focus:outline-none focus:ring-1 focus:ring-white transition-transform {drag?.handle ===
-          'end'
-            ? 'z-30'
-            : hoveredSidebarHandle === 'end'
-              ? 'z-20'
-              : 'z-10'}"
-          style="left: {endPct}%"
-        ></button>
+          class="absolute top-0 h-5 -translate-x-1/2"
+          style="left: {(startPct + endPct) / 2}%; width: max({endPct -
+            startPct}%, 12px)"
+        >
+          <button
+            type="button"
+            role="slider"
+            aria-label="Overlay position"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(0, total - (end - start))}
+            aria-valuenow={start}
+            aria-valuetext="{secToTimecode(start)} to {secToTimecode(end)}"
+            title="Drag to move the range"
+            onpointerdown={beginMove}
+            onkeydown={onRangeKeydown}
+            onkeyup={onSidebarHandleKeyup}
+            onblur={onSidebarHandleKeyup}
+            class="group absolute inset-0 focus:outline-none {drag?.handle ===
+            'move'
+              ? 'cursor-grabbing'
+              : 'cursor-grab'}"
+          >
+            <span
+              class="absolute inset-x-0 top-2 h-1 rounded-full bg-primary group-focus-visible:ring-1 group-focus-visible:ring-white"
+            ></span>
+          </button>
+          <button
+            type="button"
+            role="slider"
+            aria-label="Overlay start"
+            aria-valuemin={0}
+            aria-valuemax={end - 1}
+            aria-valuenow={start}
+            aria-valuetext={secToTimecode(start)}
+            onpointerdown={(e) => beginDrag('start', e)}
+            onkeydown={(e) => onSidebarHandleKeydown('start', e)}
+            onkeyup={onSidebarHandleKeyup}
+            onblur={onSidebarHandleKeyup}
+            class="cm-grip absolute top-px right-full !cursor-ew-resize focus:outline-none focus-visible:ring-1 focus-visible:ring-white"
+          ></button>
+          <button
+            type="button"
+            role="slider"
+            aria-label="Overlay end"
+            aria-valuemin={start + 1}
+            aria-valuemax={total}
+            aria-valuenow={end}
+            aria-valuetext={secToTimecode(end)}
+            onpointerdown={(e) => beginDrag('end', e)}
+            onkeydown={(e) => onSidebarHandleKeydown('end', e)}
+            onkeyup={onSidebarHandleKeyup}
+            onblur={onSidebarHandleKeyup}
+            class="cm-grip absolute top-px left-full !cursor-ew-resize focus:outline-none focus-visible:ring-1 focus-visible:ring-white"
+          ></button>
+        </div>
       </div>
     {/if}
 

@@ -84,24 +84,22 @@ export function trimFromKey({ key, shiftKey, handle, start, end, total }) {
   })
 }
 
-export function resolveTrimHandle({
-  handle,
-  clientX,
-  trackRect,
-  start,
-  end,
-  total,
-  thresholdPx = 16,
-}) {
-  if (!trackRect || trackRect.width <= 0) return handle
-  const t = Math.max(0.0001, total ?? 0)
-  const currentStart = start ?? 0
-  const currentEnd = end ?? t
-  const startPx = trackRect.left + (currentStart / t) * trackRect.width
-  const endPx = trackRect.left + (currentEnd / t) * trackRect.width
-  if (endPx - startPx < thresholdPx) {
-    const midPx = (startPx + endPx) / 2
-    return clientX <= midPx ? 'start' : 'end'
-  }
-  return handle
+// Slide the whole range so it starts at `nextStart`, keeping its length and
+// staying inside the ride. Starts are whole seconds, like the trim handles.
+export function moveRange({ start, end, total, nextStart }) {
+  const length = end - start
+  const maxStart = Math.max(0, Math.floor((total ?? 0) - length))
+  const s = clamp(Math.round(nextStart), 0, maxStart)
+  return { start: s, end: s + length }
+}
+
+// Set one end of the range to a typed time. A time past the other end means
+// "go there", so the range moves with its length intact instead of becoming
+// invalid.
+export function setRangeBound({ field, value, start, end, total }) {
+  const v = clamp(value, 0, total ?? 0)
+  const next = field === 'start' ? { start: v, end } : { start, end: v }
+  if (next.start < next.end || end <= start) return next
+  const nextStart = field === 'start' ? v : v - (end - start)
+  return moveRange({ start, end, total, nextStart })
 }
