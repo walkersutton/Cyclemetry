@@ -1,6 +1,6 @@
 {
   "name": "cyclemetry",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "scripts": {
     "prepare": "git config core.hooksPath scripts/git-hooks || true",
     "dev": "node scripts/dev.mjs",
