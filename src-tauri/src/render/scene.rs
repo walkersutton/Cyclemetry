@@ -861,6 +861,10 @@ fn encoder_output_args(codec: &str) -> &'static [&'static str] {
         &["-pix_fmt", "argb"]
     } else if codec.starts_with("h264") || codec == "libx264" {
         &["-pix_fmt", "yuv420p"]
+    } else if codec == "libopenh264" {
+        // Defaults to constrained baseline; High adds CABAC and the 8x8
+        // transform, which matter for an encoder already weaker than x264.
+        &["-pix_fmt", "yuv420p", "-profile:v", "high"]
     } else {
         &[]
     }
@@ -871,7 +875,9 @@ fn encoder_output_args(codec: &str) -> &'static [&'static str] {
 /// `h264_videotoolbox` is bitrate-driven and its default is far too low for
 /// sports footage — target ~0.12 bits per pixel per frame (≈30 Mbps for
 /// 4K30), in the ballpark of action-camera sources. libx264 does better
-/// quality-per-bit with CRF, so it gets that instead.
+/// quality-per-bit with CRF, so it gets that instead. `libopenh264` is
+/// bitrate-driven too, and writes a single keyframe for the whole file unless
+/// given a GOP size, which would make the export painful to scrub.
 fn stitched_quality_args(codec: &str, w: u32, h: u32, fps: u32) -> Vec<String> {
     if codec == "libx264" {
         return ["-crf", "18", "-preset", "veryfast"]
@@ -879,7 +885,54 @@ fn stitched_quality_args(codec: &str, w: u32, h: u32, fps: u32) -> Vec<String> {
             .to_vec();
     }
     let bits_per_sec = (w as f64 * h as f64 * fps as f64 * 0.12) as u64;
-    vec!["-b:v".to_string(), bits_per_sec.to_string()]
+    let mut args = vec!["-b:v".to_string(), bits_per_sec.to_string()];
+    if codec == "libopenh264" {
+        args.extend(["-g".to_string(), (fps * 2).max(1).to_string()]);
+    }
+    args
+}
+
+/// H.264 encoders for stitched exports with their mode, in order of preference.
+///
+/// The FFmpeg bundled on Windows/Linux is an LGPL build, which can't include
+/// the GPL-licensed libx264; `libopenh264` is the software encoder it does
+/// ship with, so it must stay in this list.
+const STITCHED_ENCODERS: [(&str, &str); 3] = [
+    ("h264_videotoolbox", "hardware"),
+    ("libx264", "software"),
+    ("libopenh264", "software"),
+];
+
+/// First stitched encoder that is listed and passes `preflight`. An encoder
+/// that fails preflight is skipped rather than ending the search.
+fn select_stitched_encoder(
+    encoders: Option<&HashSet<String>>,
+    preflight: impl Fn(&str) -> Result<(), String>,
+) -> Result<FfmpegEncoder, String> {
+    let mut failures = Vec::new();
+    for (codec, mode) in STITCHED_ENCODERS {
+        if !encoder_is_listed(encoders, codec) {
+            continue;
+        }
+        match preflight(codec) {
+            Ok(()) => {
+                return Ok(FfmpegEncoder {
+                    codec: codec.to_string(),
+                    mode,
+                });
+            }
+            Err(e) => {
+                log::warn!("render_video: {codec} failed preflight, trying next encoder: {e}");
+                failures.push(format!("{codec}: {e}"));
+            }
+        }
+    }
+    let mut message =
+        "FFmpeg does not provide a working H.264 encoder for stitched export.".to_string();
+    if !failures.is_empty() {
+        message.push_str(&format!(" ({})", failures.join("; ")));
+    }
+    Err(message)
 }
 
 /// Select the encoder for the requested export format that this FFmpeg can
@@ -892,7 +945,7 @@ fn stitched_quality_args(codec: &str, w: u32, h: u32, fps: u32) -> Vec<String> {
 ///
 /// QuickTime Animation (`qtrle`): software-only, built into every FFmpeg.
 ///
-/// Stitched (H.264): `h264_videotoolbox` on macOS, `libx264` elsewhere.
+/// Stitched (H.264): see [`STITCHED_ENCODERS`].
 fn select_ffmpeg_encoder(ffmpeg_bin: &str, format: ExportFormat) -> Result<FfmpegEncoder, String> {
     if let Ok(codec) = std::env::var("CYCLEMETRY_FFMPEG_CODEC") {
         let codec = codec.trim();
@@ -925,37 +978,9 @@ fn select_ffmpeg_encoder(ffmpeg_bin: &str, format: ExportFormat) -> Result<Ffmpe
     };
 
     if format == ExportFormat::Stitched {
-        let should_try_videotoolbox = encoders
-            .as_ref()
-            .map(|e| e.contains("h264_videotoolbox"))
-            .unwrap_or_else(|| cfg!(target_os = "macos"));
-        if should_try_videotoolbox {
-            match preflight_ffmpeg_encoder(ffmpeg_bin, "h264_videotoolbox") {
-                Ok(()) => {
-                    return Ok(FfmpegEncoder {
-                        codec: "h264_videotoolbox".to_string(),
-                        mode: "hardware",
-                    });
-                }
-                Err(e) => {
-                    log::warn!(
-                        "render_video: h264_videotoolbox is present but failed preflight; \
-                         falling back to libx264: {e}"
-                    );
-                }
-            }
-        }
-        if encoder_is_listed(encoders.as_ref(), "libx264") {
-            preflight_ffmpeg_encoder(ffmpeg_bin, "libx264")
-                .map_err(|e| format!("FFmpeg libx264 preflight failed: {e}"))?;
-            return Ok(FfmpegEncoder {
-                codec: "libx264".to_string(),
-                mode: "software",
-            });
-        }
-        return Err(
-            "FFmpeg does not provide a working H.264 encoder for stitched export.".to_string(),
-        );
+        return select_stitched_encoder(encoders.as_ref(), |codec| {
+            preflight_ffmpeg_encoder(ffmpeg_bin, codec)
+        });
     }
 
     let should_try_videotoolbox = encoders
@@ -1165,6 +1190,10 @@ mod tests {
             ["-pix_fmt", "yuv420p"]
         );
         assert_eq!(encoder_output_args("libx264"), ["-pix_fmt", "yuv420p"]);
+        assert_eq!(
+            encoder_output_args("libopenh264"),
+            ["-pix_fmt", "yuv420p", "-profile:v", "high"]
+        );
     }
 
     #[test]
@@ -1181,5 +1210,44 @@ mod tests {
                 .join(" ")
                 .contains("-crf")
         );
+        // libopenh264 also needs a GOP size or it emits a single keyframe.
+        assert_eq!(
+            stitched_quality_args("libopenh264", 3840, 2160, 30),
+            ["-b:v", "29859840", "-g", "60"]
+        );
+    }
+
+    fn encoder_set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn stitched_works_without_libx264() {
+        // The LGPL FFmpeg bundled on Windows/Linux has no libx264 (issue #72).
+        let lgpl = encoder_set(&["libopenh264", "h264_nvenc", "prores_ks"]);
+        let encoder = select_stitched_encoder(Some(&lgpl), |_| Ok(())).unwrap();
+        assert_eq!(encoder.codec, "libopenh264");
+
+        // A full build still prefers libx264.
+        let gpl = encoder_set(&["libopenh264", "libx264"]);
+        let encoder = select_stitched_encoder(Some(&gpl), |_| Ok(())).unwrap();
+        assert_eq!(encoder.codec, "libx264");
+    }
+
+    #[test]
+    fn stitched_falls_through_failed_preflights() {
+        // Encoder listing unavailable: every candidate is tried in turn.
+        let encoder = select_stitched_encoder(None, |codec| {
+            if codec == "libopenh264" {
+                Ok(())
+            } else {
+                Err("unknown encoder".to_string())
+            }
+        })
+        .unwrap();
+        assert_eq!(encoder.codec, "libopenh264");
+
+        let err = select_stitched_encoder(None, |_| Err("broken".to_string())).unwrap_err();
+        assert!(err.contains("libopenh264: broken"), "got {err}");
     }
 }

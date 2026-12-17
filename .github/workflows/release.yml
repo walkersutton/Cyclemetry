@@ -257,6 +257,12 @@ jobs:
                    Select-Object -First 1
           Copy-Item $exe.FullName resources/ffmpeg.exe
           Write-Host "Bundled ffmpeg: $((Get-Item resources/ffmpeg.exe).Length) bytes"
+          # Every export format needs its encoder: prores_ks for overlays,
+          # libopenh264 for MP4 (LGPL builds have no libx264).
+          $encoders = & ./resources/ffmpeg.exe -hide_banner -encoders | Out-String
+          foreach ($codec in "prores_ks", "libopenh264") {
+            if ($encoders -notmatch "\b$codec\b") { throw "ffmpeg is missing the $codec encoder" }
+          }
 
       - name: Install frontend dependencies
         run: pnpm -C app install
@@ -404,7 +410,13 @@ jobs:
           cp ffmpeg_extracted/bin/ffmpeg resources/ffmpeg
           chmod +x resources/ffmpeg
           file resources/ffmpeg
-          resources/ffmpeg -hide_banner -encoders | grep -q prores_ks
+          # Every export format needs its encoder: prores_ks for overlays,
+          # libopenh264 for MP4 (LGPL builds have no libx264).
+          resources/ffmpeg -hide_banner -encoders > encoders.txt
+          for codec in prores_ks libopenh264; do
+            grep -qw "$codec" encoders.txt \
+              || { echo "ffmpeg is missing the $codec encoder"; exit 1; }
+          done
 
       - name: Install frontend dependencies
         run: pnpm -C app install
