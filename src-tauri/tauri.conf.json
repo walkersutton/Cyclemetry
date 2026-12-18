@@ -16,6 +16,8 @@
         "width": 1280,
         "height": 800,
         "resizable": true,
+        "center": true,
+        "visible": false,
         "fullscreen": false,
         "devtools": true,
         "titleBarStyle": "Overlay",
