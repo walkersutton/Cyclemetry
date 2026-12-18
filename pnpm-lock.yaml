@@ -6,4 +6,45 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      gopro-telemetry:
+        specifier: ^1.2.11
+        version: 1.2.11
+      gpmf-extract:
+        specifier: ^0.3.3
+        version: 0.3.3
+
+packages:
+
+  binary-parser@2.3.1:
+    resolution: {integrity: sha512-mGGMf2VIRL2nbZs+NerIfHKwzrVUs4NCx3+Q2qTc+oeYHxVBufJ4AvcoCfn4aWNr4em0utrPsUu+pD3S6XW1vg==}
+    engines: {node: '>=14'}
+
+  gopro-telemetry@1.2.11:
+    resolution: {integrity: sha512-RrYf4u0e8C/09dBArIUQmxFSaibpc6SurJqg8J+dyhWb0ExngXMjuhsTnxLZYvg9w2nOSvA9HlzuRkobFJVvVw==}
+    peerDependencies:
+      egm96-universal: ^1.1.0
+    peerDependenciesMeta:
+      egm96-universal:
+        optional: true
+
+  gpmf-extract@0.3.3:
+    resolution: {integrity: sha512-84EcZo7UCdXt4YeJRdX6cDy/DTAg40kkxmgWX80KFMOhb3P/AvpocYTRxnb+oAM4N4raepsIqOmUNEbKqomXDw==}
+
+  mp4box@0.5.4:
+    resolution: {integrity: sha512-GcCH0fySxBurJtvr0dfhz0IxHZjc1RP+F+I8xw+LIwkU1a+7HJx8NCDiww1I5u4Hz6g4eR1JlGADEGJ9r4lSfA==}
+
+snapshots:
+
+  binary-parser@2.3.1: {}
+
+  gopro-telemetry@1.2.11:
+    dependencies:
+      binary-parser: 2.3.1
+
+  gpmf-extract@0.3.3:
+    dependencies:
+      mp4box: 0.5.4
+
+  mp4box@0.5.4: {}
