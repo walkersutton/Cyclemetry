@@ -2758,7 +2758,12 @@ pub fn run() {
             }
             log::info!("startup: app_data_dir = {:?}", app_data_base());
 
-            // ── Window size: restore saved, then persist on close ───────────
+            // ── Window: launch maximized on the current screen ──────────────
+            // The window starts hidden (tauri.conf.json `visible: false`) so it
+            // never flashes at its old spot. We first restore the saved size
+            // and center it, which becomes the "un-maximized" frame (what the
+            // green button / title-bar double-click returns to), then maximize
+            // so it fills the screen's work area, and only then show it.
             if let Some(win) = app.get_webview_window("main") {
                 if let Some((w, h)) = load_window_size() {
                     win.set_size(tauri::Size::Logical(tauri::LogicalSize {
@@ -2767,9 +2772,18 @@ pub fn run() {
                     }))
                     .ok();
                 }
+                win.center().ok();
+                win.maximize().ok();
+                win.show().ok();
+                win.set_focus().ok();
                 let win2 = win.clone();
                 win.on_window_event(move |event| {
+                    // Only remember the size when the window isn't maximized,
+                    // so the restore frame stays a normal window and doesn't
+                    // become screen-sized after one launch.
                     if let tauri::WindowEvent::CloseRequested { .. } = event
+                        && !win2.is_maximized().unwrap_or(false)
+                        && !win2.is_fullscreen().unwrap_or(false)
                         && let (Ok(s), Ok(sf)) = (win2.inner_size(), win2.scale_factor())
                     {
                         let w = (s.width as f64 / sf).round() as u32;
