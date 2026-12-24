@@ -32,6 +32,7 @@ const groups = [
       ["GitHub", GITHUB],
       ["Report a problem", `${GITHUB}/issues`],
       ["Contributing", "/contributing/"],
+      ["Code signing policy", "/code-signing/"],
     ],
   ],
 ];

@@ -40,6 +40,8 @@ export default {
         <a href="https://github.com/walkersutton" target="_blank" rel="noopener noreferrer">
           Walker Sutton
         </a>
+        {' · '}
+        <a href="/code-signing/">Code signing policy</a>
       </span>
     ),
   },

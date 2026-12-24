@@ -1,0 +1,32 @@
+---
+title: Code signing policy
+description: How Cyclemetry's Windows releases are signed, who can approve a signed release, and what the app sends over the network.
+---
+
+# Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Cyclemetry's Windows installer is signed through the SignPath Foundation's program for open source projects. Every signed file is built by the [release workflow](https://github.com/walkersutton/cyclemetry/blob/main/.github/workflows/release.yml) on GitHub-hosted runners, straight from the source in the [Cyclemetry repository](https://github.com/walkersutton/cyclemetry). Nothing built on a personal machine is signed.
+
+The installer bundles a third-party build of [FFmpeg](https://ffmpeg.org/) (LGPL), which is shipped unsigned and is not signed with Cyclemetry's certificate.
+
+## Team roles
+
+| Role | Members |
+| --- | --- |
+| Committers and reviewers | [Walker Sutton](https://github.com/walkersutton) |
+| Approvers | [Walker Sutton](https://github.com/walkersutton) |
+
+Committers can change the source without further review. Every pull request from anyone else is reviewed by a committer before it is merged. Every signed release is approved by hand in SignPath by an approver. All team members use multi-factor authentication on GitHub and SignPath.
+
+## Privacy policy
+
+Cyclemetry works on your files on your own computer. It doesn't collect analytics or send your ride files or videos anywhere. It only connects to the network in these cases:
+
+- **Update check:** when the app starts, and when you choose Check for Updates, it asks GitHub whether a newer release exists.
+- **Template gallery:** when you open the community templates, it downloads them from the Cyclemetry repository on GitHub.
+- **Intervals.icu import:** only if you connect your Intervals.icu account, it uses your API key to list and download your rides from Intervals.icu. The key stays on your computer.
+- **AI template generation:** only if you use it, the description you type is sent to cyclemetry.walkersutton.com, which passes it to [OpenRouter](https://openrouter.ai/) to generate the template.
+
+Each of these services handles those requests under its own privacy policy.

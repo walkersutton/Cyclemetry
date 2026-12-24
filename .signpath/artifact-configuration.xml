@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the Windows installer.
+  Paste this into the "windows-installer" artifact configuration of the
+  Cyclemetry project in SignPath. The release workflow uploads the NSIS setup
+  .exe inside a zip (GitHub artifacts are always zipped) and passes the
+  release version from src-tauri/Cargo.toml as the "version" parameter.
+  The bundled ffmpeg.exe is a third-party binary and is not signed.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="Cyclemetry-Windows-x64-Setup-v${version}.exe" product-name="Cyclemetry" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
