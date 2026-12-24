@@ -18,6 +18,14 @@ on:
           - windows
           - linux
           - all
+      signing_policy:
+        description: 'SignPath signing policy for the Windows installer (test-signing until the release certificate is issued)'
+        required: true
+        default: test-signing
+        type: choice
+        options:
+          - test-signing
+          - release-signing
 
 jobs:
   build-macos:
@@ -219,7 +227,11 @@ jobs:
     permissions:
       contents: write
     env:
-      SIGN_WINDOWS: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 != '' && 'true' || 'false' }}
+      # Windows signing goes through the SignPath Foundation's open source
+      # program. SIGNPATH_API_TOKEN (secret) and SIGNPATH_ORGANIZATION_ID
+      # (variable) live in the "cyclemetry" environment. Without the token the
+      # job still builds, but the installer ships unsigned.
+      SIGN_WINDOWS: ${{ secrets.SIGNPATH_API_TOKEN != '' && 'true' || 'false' }}
 
     steps:
       - name: Checkout
@@ -267,35 +279,19 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm -C app install
 
-      - name: Import signing certificate
-        if: ${{ env.SIGN_WINDOWS == 'true' }}
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          [IO.File]::WriteAllBytes("windows-cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
-          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $cert = Import-PfxCertificate -FilePath windows-cert.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
-          Remove-Item windows-cert.pfx
-
       - name: Build Tauri app
         shell: pwsh
-        # createUpdaterArtifacts signs the NSIS installer itself (.exe.sig) so
-        # the in-app updater can download and run it.
+        # createUpdaterArtifacts signs the NSIS installer for the in-app
+        # updater (.exe.sig). If SignPath signs the installer below, its bytes
+        # change and that updater signature is made again from the signed copy.
         run: |
-          if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) {
-            app/node_modules/.bin/tauri build --bundles nsis --config "{`"bundle`":{`"createUpdaterArtifacts`":true,`"windows`":{`"digestAlgorithm`":`"sha256`",`"certificateThumbprint`":`"$env:WINDOWS_CERTIFICATE_THUMBPRINT`",`"timestampUrl`":`"http://timestamp.digicert.com`"}}}"
-          } else {
-            Write-Host "No Windows signing certificate configured; building unsigned installer."
-            app/node_modules/.bin/tauri build --bundles nsis --config "{`"bundle`":{`"createUpdaterArtifacts`":true}}"
-          }
+          app/node_modules/.bin/tauri build --bundles nsis --config "{`"bundle`":{`"createUpdaterArtifacts`":true}}"
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - name: Prepare Windows release assets
+      - name: Prepare Windows installer
+        id: windows-installer
         shell: pwsh
         run: |
           $version = "${{ steps.release-version.outputs.version }}"
@@ -305,11 +301,61 @@ jobs:
           if (-not (Test-Path "$($installer.FullName).sig")) { throw "No updater signature for $($installer.Name)" }
           $assetName = "Cyclemetry-Windows-x64-Setup-v$version.exe"
           Copy-Item $installer.FullName "release-assets/$assetName"
-          Get-ChildItem release-assets
+          Copy-Item "$($installer.FullName).sig" "release-assets/$assetName.sig"
+          "asset_name=$assetName" >> $env:GITHUB_OUTPUT
 
+      - name: Upload unsigned installer for SignPath
+        id: upload-unsigned-installer
+        if: ${{ env.SIGN_WINDOWS == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyclemetry-windows-unsigned
+          path: release-assets/${{ steps.windows-installer.outputs.asset_name }}
+          if-no-files-found: error
+
+      - name: Sign installer with SignPath
+        if: ${{ env.SIGN_WINDOWS == 'true' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: cyclemetry
+          signing-policy-slug: ${{ inputs.signing_policy }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          # release-signing needs a manual approval in SignPath; allow an hour.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installer
+          parameters: |
+            version: "${{ steps.release-version.outputs.version }}"
+
+      - name: Use signed installer and refresh updater signature
+        if: ${{ env.SIGN_WINDOWS == 'true' }}
+        shell: pwsh
+        run: |
+          $assetName = "${{ steps.windows-installer.outputs.asset_name }}"
+          $signed = Get-ChildItem signed-installer -Recurse -Filter $assetName | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no $assetName" }
+          Copy-Item $signed.FullName "release-assets/$assetName" -Force
+          Remove-Item "release-assets/$assetName.sig"
+          app/node_modules/.bin/tauri signer sign "release-assets/$assetName"
+          if (-not (Test-Path "release-assets/$assetName.sig")) { throw "No updater signature for the signed installer" }
+          # The test certificate is self-signed, so its status reads as not
+          # trusted until SignPath issues the release certificate.
+          Get-AuthenticodeSignature "release-assets/$assetName" | Format-List Status, StatusMessage, SignerCertificate
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Write update manifest fragment
+        shell: pwsh
+        run: |
+          $version = "${{ steps.release-version.outputs.version }}"
+          $assetName = "${{ steps.windows-installer.outputs.asset_name }}"
           # Update manifest fragment, merged by publish-update-manifest.
           New-Item -ItemType Directory -Force updater-manifest | Out-Null
-          $sig = (Get-Content "$($installer.FullName).sig" -Raw).Trim()
+          $sig = (Get-Content "release-assets/$assetName.sig" -Raw).Trim()
           @{
             "windows-x86_64" = @{
               signature = $sig
@@ -317,6 +363,8 @@ jobs:
             }
           } | ConvertTo-Json -Depth 3 | Set-Content updater-manifest/windows.json
           Get-Content updater-manifest/windows.json
+          Remove-Item "release-assets/$assetName.sig"
+          Get-ChildItem release-assets
 
       - name: Upload update manifest fragment
         uses: actions/upload-artifact@v4

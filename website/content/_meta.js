@@ -38,6 +38,9 @@ export default {
   contributing: {
     title: "Contributing",
   },
+  "code-signing": {
+    title: "Code signing policy",
+  },
   fund: {
     title: "Fund the App",
     display: "hidden",

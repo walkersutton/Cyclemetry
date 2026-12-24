@@ -108,6 +108,10 @@ pnpm lint     # ESLint
 pnpm format   # Prettier
 ```
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Team roles and the privacy policy: **[cyclemetry.walkersutton.com/code-signing](https://cyclemetry.walkersutton.com/code-signing/)**
+
 ## Contributing
 
 Pull requests are welcome. For larger changes, open an issue first to discuss direction.
