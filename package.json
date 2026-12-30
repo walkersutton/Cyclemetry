@@ -10,7 +10,13 @@
     "build:wasm": "node scripts/build-wasm.mjs",
     "format": "node scripts/update-templates-readme.mjs && pnpm --dir app format && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "release:check": "node scripts/release-check.mjs",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "inspect:gopro": "node scripts/inspect-gopro-gpmd.mjs",
+    "render:ride": "node scripts/render-and-composite.mjs"
   },
-  "packageManager": "pnpm@10.25.0"
+  "packageManager": "pnpm@10.25.0",
+  "devDependencies": {
+    "gopro-telemetry": "^1.2.11",
+    "gpmf-extract": "^0.3.3"
+  }
 }
