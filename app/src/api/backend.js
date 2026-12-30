@@ -330,6 +330,17 @@ export const saveTemplatePreview = (filename, imageDataUrl) =>
 export const reportIssue = (title, body) =>
   invoke('backend_report_issue', { title, body })
 
+/**
+ * Open a prefilled GitHub issue for a failed render. The backend adds the app
+ * version, system, graphics card, encoder and recent log lines; nothing is
+ * sent until the rider submits the issue on GitHub.
+ * @param {string} error
+ * @param {object} context export details (format, size, fps, template, …)
+ * @returns {Promise<void>}
+ */
+export const reportRenderFailure = (error, context) =>
+  invoke('backend_report_render_failure', { error, context })
+
 // ─── Native Rust renderer ─────────────────────────────────────────────────────
 
 /**

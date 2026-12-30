@@ -207,6 +207,9 @@ export function createAppState() {
   let renderingVideo = $state(false)
   let currentPreviewImage = $state(null) // data:image/png;base64,... from latest preview frame
   let errorMessage = $state(null)
+  // Set alongside errorMessage when a render fails, so the error toast can
+  // offer "Report a problem". Cleared whenever the message changes.
+  let renderFailure = $state(null)
   let successMessage = $state(null)
   let successTimer = null
   let templates = $state([])
@@ -1784,6 +1787,14 @@ export function createAppState() {
     },
     set errorMessage(v) {
       errorMessage = v
+      renderFailure = null
+    },
+    get renderFailure() {
+      return renderFailure
+    },
+    showRenderFailure(message, context) {
+      errorMessage = message
+      renderFailure = { message, context }
     },
     get successMessage() {
       return successMessage
@@ -1859,6 +1870,7 @@ export function createAppState() {
     },
     clearError() {
       errorMessage = null
+      renderFailure = null
     },
     updateScene,
     updateLapGate,
