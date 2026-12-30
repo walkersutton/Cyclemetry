@@ -226,11 +226,19 @@ jobs:
     environment: cyclemetry
     permissions:
       contents: write
+    outputs:
+      sign_windows: ${{ env.SIGN_WINDOWS }}
+      version: ${{ steps.release-version.outputs.version }}
+      tag: ${{ steps.release-version.outputs.tag }}
+      asset_name: ${{ steps.windows-installer.outputs.asset_name }}
+      unsigned_artifact_id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
     env:
       # Windows signing goes through the SignPath Foundation's open source
       # program. SIGNPATH_API_TOKEN (secret) and SIGNPATH_ORGANIZATION_ID
       # (variable) live in the "cyclemetry" environment. Without the token the
-      # job still builds, but the installer ships unsigned.
+      # job still builds, but the installer ships unsigned. With it, signing
+      # happens in the separate sign-windows job, which can wait hours for the
+      # manual approval that release-signing needs.
       SIGN_WINDOWS: ${{ secrets.SIGNPATH_API_TOKEN != '' && 'true' || 'false' }}
 
     steps:
@@ -310,50 +318,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cyclemetry-windows-unsigned
-          path: release-assets/${{ steps.windows-installer.outputs.asset_name }}
+          path: |
+            release-assets/${{ steps.windows-installer.outputs.asset_name }}
           if-no-files-found: error
 
-      - name: Sign installer with SignPath
-        if: ${{ env.SIGN_WINDOWS == 'true' }}
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: cyclemetry
-          signing-policy-slug: ${{ inputs.signing_policy }}
-          artifact-configuration-slug: windows-installer
-          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
-          wait-for-completion: true
-          # release-signing needs a manual approval in SignPath; allow an hour.
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: signed-installer
-          parameters: |
-            version: "${{ steps.release-version.outputs.version }}"
-
-      - name: Use signed installer and refresh updater signature
-        if: ${{ env.SIGN_WINDOWS == 'true' }}
-        shell: pwsh
-        run: |
-          $assetName = "${{ steps.windows-installer.outputs.asset_name }}"
-          $signed = Get-ChildItem signed-installer -Recurse -Filter $assetName | Select-Object -First 1
-          if (-not $signed) { throw "SignPath returned no $assetName" }
-          Copy-Item $signed.FullName "release-assets/$assetName" -Force
-          Remove-Item "release-assets/$assetName.sig"
-          app/node_modules/.bin/tauri signer sign "release-assets/$assetName"
-          if (-not (Test-Path "release-assets/$assetName.sig")) { throw "No updater signature for the signed installer" }
-          # The test certificate is self-signed, so its status reads as not
-          # trusted until SignPath issues the release certificate.
-          Get-AuthenticodeSignature "release-assets/$assetName" | Format-List Status, StatusMessage, SignerCertificate
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
+      # Everything below runs only for an unsigned build. A signed build hands
+      # over to the sign-windows job, which writes the manifest and uploads.
       - name: Write update manifest fragment
+        if: ${{ env.SIGN_WINDOWS != 'true' }}
         shell: pwsh
         run: |
           $version = "${{ steps.release-version.outputs.version }}"
           $assetName = "${{ steps.windows-installer.outputs.asset_name }}"
-          # Update manifest fragment, merged by publish-update-manifest.
           New-Item -ItemType Directory -Force updater-manifest | Out-Null
           $sig = (Get-Content "release-assets/$assetName.sig" -Raw).Trim()
           @{
@@ -367,6 +343,106 @@ jobs:
           Get-ChildItem release-assets
 
       - name: Upload update manifest fragment
+        if: ${{ env.SIGN_WINDOWS != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-manifest-windows
+          path: updater-manifest/windows.json
+
+      - name: Upload artifacts to release
+        if: ${{ env.SIGN_WINDOWS != 'true' && inputs.publish_release }}
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ steps.release-version.outputs.tag }}
+          files: release-assets/${{ steps.windows-installer.outputs.asset_name }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Windows workflow artifacts
+        if: ${{ env.SIGN_WINDOWS != 'true' && !inputs.publish_release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyclemetry-windows
+          path: release-assets/*
+
+  # Signs the Windows installer through SignPath. Kept apart from the build so
+  # a release-signing request can wait for its manual approval in SignPath
+  # (up to about 5.5 hours) on a cheap Linux runner instead of holding the
+  # Windows build machine.
+  sign-windows:
+    needs: build-windows
+    if: ${{ needs.build-windows.outputs.sign_windows == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    environment: cyclemetry
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build-windows.outputs.version }}
+      ASSET_NAME: ${{ needs.build-windows.outputs.asset_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Sign installer with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: cyclemetry
+          signing-policy-slug: ${{ inputs.signing_policy }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ needs.build-windows.outputs.unsigned_artifact_id }}
+          wait-for-completion: true
+          # release-signing waits for a manual approval in SignPath.
+          wait-for-completion-timeout-in-seconds: 19800
+          output-artifact-directory: signed-installer
+          parameters: |
+            version: "${{ needs.build-windows.outputs.version }}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 10.25.0
+
+      - name: Install frontend dependencies
+        # Only for the Tauri CLI, which makes the updater signature.
+        run: pnpm -C app install
+
+      - name: Refresh updater signature
+        # Signing changed the installer's bytes, so the updater signature made
+        # at build time no longer matches; make it again from the signed copy.
+        run: |
+          mkdir -p release-assets
+          SIGNED=$(find signed-installer -type f -name "$ASSET_NAME" | head -1)
+          test -n "$SIGNED" || { echo "SignPath returned no $ASSET_NAME"; exit 1; }
+          cp "$SIGNED" "release-assets/$ASSET_NAME"
+          app/node_modules/.bin/tauri signer sign "release-assets/$ASSET_NAME"
+          test -f "release-assets/$ASSET_NAME.sig"
+          ls -la release-assets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Write update manifest fragment
+        run: |
+          mkdir -p updater-manifest
+          jq -n \
+            --arg sig "$(cat "release-assets/$ASSET_NAME.sig")" \
+            --arg url "https://github.com/walkersutton/cyclemetry/releases/download/v${VERSION}/${ASSET_NAME}" \
+            '{ "windows-x86_64": { signature: $sig, url: $url } }' > updater-manifest/windows.json
+          cat updater-manifest/windows.json
+          rm "release-assets/$ASSET_NAME.sig"
+
+      - name: Upload update manifest fragment
         uses: actions/upload-artifact@v4
         with:
           name: updater-manifest-windows
@@ -376,8 +452,8 @@ jobs:
         if: ${{ inputs.publish_release }}
         uses: softprops/action-gh-release@v1
         with:
-          tag_name: ${{ steps.release-version.outputs.tag }}
-          files: release-assets/Cyclemetry-Windows-x64-Setup-v${{ steps.release-version.outputs.version }}.exe
+          tag_name: ${{ needs.build-windows.outputs.tag }}
+          files: release-assets/${{ needs.build-windows.outputs.asset_name }}
           draft: false
           prerelease: false
         env:
@@ -557,7 +633,7 @@ jobs:
   # updater reads. On a single-platform re-run, the entries already published
   # for this version are kept, so rebuilding one platform never drops the others.
   publish-update-manifest:
-    needs: [build-macos, build-windows, build-linux]
+    needs: [build-macos, build-windows, sign-windows, build-linux]
     if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     permissions:
