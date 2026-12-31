@@ -170,6 +170,24 @@ export function createAppState() {
     const { source, ...zones } = riderZones
     return zones
   }
+  // Whether Intervals.icu is connected (null = not checked yet), so places
+  // that need zones can offer to pull them in instead of sending the rider to
+  // Settings.
+  let intervalsConnected = $state(null)
+  async function refreshIntervalsConnected() {
+    try {
+      intervalsConnected = (await backend.intervalsStatus()).connected === true
+    } catch {
+      intervalsConnected = false
+    }
+    return intervalsConnected
+  }
+  // Replace the rider's zones with their Intervals.icu cycling zones.
+  async function syncIntervalsZones() {
+    const z = await backend.intervalsZones()
+    riderZones = cleanRiderZones({ ...z, source: 'intervals' })
+    return riderZones
+  }
   // Unit system ("metric" | "imperial") for every readout left on Auto —
   // per-element unit overrides still win. An app-level preference like rider
   // weight: configured once in Settings, stored on this device, injected into
@@ -1766,6 +1784,14 @@ export function createAppState() {
     set riderZones(v) {
       riderZones = cleanRiderZones(v)
     },
+    get intervalsConnected() {
+      return intervalsConnected
+    },
+    set intervalsConnected(v) {
+      intervalsConnected = v === true
+    },
+    refreshIntervalsConnected,
+    syncIntervalsZones,
     // Whether zones exist for a metric's kind: power needs an FTP, heart rate
     // a threshold or max HR (or bounds from Intervals.icu).
     hasZonesFor(metric) {
