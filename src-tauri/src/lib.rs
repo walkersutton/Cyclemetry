@@ -1555,6 +1555,7 @@ async fn backend_activity_distance_info(
         compact_units: None,
         plot_scope: None,
         lap_gate: None,
+        rider_zones: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
     Ok(serde_json::json!({
@@ -1619,6 +1620,7 @@ async fn backend_activity_metric_range(
         compact_units: None,
         plot_scope: None,
         lap_gate: None,
+        rider_zones: None,
     };
     let activity = activity.sample_for_scene(&scene, synthetic)?;
 
@@ -2725,6 +2727,7 @@ pub fn run() {
             intervals::intervals_disconnect,
             intervals::intervals_activities,
             intervals::intervals_import_activity,
+            intervals::intervals_zones,
         ])
         .setup(move |app| {
             // Init logging FIRST — if anything below panics/fails, we at least have a log.

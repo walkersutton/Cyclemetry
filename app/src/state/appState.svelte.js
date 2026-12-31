@@ -140,6 +140,36 @@ export function createAppState() {
   function templateUsesRiderWeight() {
     return (config?.elements ?? []).some((e) => e.value === 'power_to_weight')
   }
+  // The rider's training zones for "color by zone" on meters, gauges and
+  // plots: FTP (W), threshold and max heart rate (bpm), and, when read from
+  // Intervals.icu, its zone bounds. App-level like rider weight: stored on this
+  // device, injected into scene.rider_zones at render (withAppSettings), and
+  // never saved into or shared via a template.
+  const ZONE_FIELDS = ['ftp', 'threshold_hr', 'max_hr']
+  function cleanRiderZones(v) {
+    if (!v || typeof v !== 'object') return null
+    const out = {}
+    for (const k of ZONE_FIELDS) {
+      const n = Number(v[k])
+      if (v[k] != null && v[k] !== '' && Number.isFinite(n) && n > 0) out[k] = n
+    }
+    for (const k of ['power_zones', 'hr_zones']) {
+      const list = Array.isArray(v[k])
+        ? v[k].map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : []
+      if (list.length) out[k] = list
+    }
+    if (v.source === 'intervals') out.source = 'intervals'
+    return ZONE_FIELDS.some((k) => out[k] != null) ? out : null
+  }
+  let riderZones = $state(cleanRiderZones(parseLocalStorage('riderZones')))
+  // What the renderer reads: zone settings without the editor-only `source`.
+  function resolvedRiderZones() {
+    if (!riderZones) return undefined
+    // eslint-disable-next-line no-unused-vars
+    const { source, ...zones } = riderZones
+    return zones
+  }
   // Unit system ("metric" | "imperial") for every readout left on Auto —
   // per-element unit overrides still win. An app-level preference like rider
   // weight: configured once in Settings, stored on this device, injected into
@@ -275,6 +305,10 @@ export function createAppState() {
   })
   $effect(() => {
     localStorage.setItem('riderWeightUnit', riderWeightUnit)
+  })
+  $effect(() => {
+    if (riderZones) localStorage.setItem('riderZones', JSON.stringify(riderZones))
+    else localStorage.removeItem('riderZones')
   })
   $effect(() => {
     localStorage.setItem('units', units)
@@ -724,6 +758,7 @@ export function createAppState() {
             units,
             compact_units: compactUnits,
             plot_scope: plotWholeRide ? 'activity' : 'overlay',
+            rider_zones: resolvedRiderZones(),
           },
         }
       : cfg
@@ -1722,6 +1757,28 @@ export function createAppState() {
     },
     set riderWeightUnit(v) {
       riderWeightUnit = v === 'lb' ? 'lb' : 'kg'
+    },
+    // Training zones for "color by zone" ({ ftp, threshold_hr, max_hr,
+    // power_zones?, hr_zones?, source? }), or null when none are set.
+    get riderZones() {
+      return riderZones
+    },
+    set riderZones(v) {
+      riderZones = cleanRiderZones(v)
+    },
+    // Whether zones exist for a metric's kind: power needs an FTP, heart rate
+    // a threshold or max HR (or bounds from Intervals.icu).
+    hasZonesFor(metric) {
+      if (!riderZones) return false
+      if (['power', 'power_to_weight'].includes(metric))
+        return riderZones.ftp != null
+      if (metric === 'heartrate')
+        return (
+          riderZones.threshold_hr != null ||
+          riderZones.max_hr != null ||
+          (riderZones.hr_zones?.length ?? 0) >= 2
+        )
+      return false
     },
     // Weight resolved to kilograms for the renderer, or null when unset.
     get riderWeightKg() {

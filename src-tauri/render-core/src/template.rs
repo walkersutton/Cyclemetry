@@ -154,6 +154,14 @@ pub struct SceneConfig {
     /// GPS crossings of the gate and the `lap` / `laps_to_go` / `lap_fraction`
     /// metrics become live. One gate per scene — every lap element shares it.
     pub lap_gate: Option<LapGateConfig>,
+    /// The rider's power and heart-rate zones (FTP, threshold/max HR), used by
+    /// elements that color by zone. Injected from the editor's Settings at
+    /// render time like `units`. Never serialized: zones belong to the rider,
+    /// not the template, so a saved or shared template never carries them.
+    /// The name is deliberately not an element field, because
+    /// `merge_scene_into_item` copies scene keys into every element.
+    #[serde(default, skip_serializing)]
+    pub rider_zones: Option<crate::zones::RiderZones>,
 }
 
 /// Start/finish gate for lap counting, expressed as two moments on the ride
@@ -601,6 +609,12 @@ pub struct ColorByConfig {
     /// exceeds it. Absent/empty falls back to the built-in gradient bands
     /// (non-gradient attributes require explicit bands).
     pub bands: Option<Vec<ColorBand>>,
+    /// Use the rider's own power or heart-rate zones as the bands (power and
+    /// heart-rate metrics only). `Template::apply_zone_bands` fills `bands`
+    /// from `scene.rider_zones` at load; with no zones set, the authored
+    /// `bands` (if any) stay in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zones: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -781,6 +795,11 @@ pub struct MeterConfig {
     /// Number of evenly-spaced unlabeled tick marks to draw across the full bar range.
     #[serde(default, deserialize_with = "deserialize_flexible_opt")]
     pub scale_ticks: Option<u32>,
+    /// Fill in the color of the rider's power or heart-rate zone the current
+    /// value is in (from `scene.rider_zones`), instead of `color`/`gradient`.
+    /// Power and heart-rate metrics only; without zones set it draws as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_by_zone: Option<bool>,
 }
 
 /// A circular dial: an arc track plus a needle that points to the current
@@ -829,6 +848,12 @@ pub struct GaugeConfig {
     pub opacity: Option<f32>,
     /// Clockwise rotation in degrees around the element center. Default 0.
     pub rotation: Option<f32>,
+    /// Draw the progress arc (and cap dot) in the color of the rider's power
+    /// or heart-rate zone the current value is in (from `scene.rider_zones`),
+    /// instead of `progress_color`/`gradient`. Power and heart-rate metrics
+    /// only; without zones set it draws as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_by_zone: Option<bool>,
 }
 
 /// A static rectangle. Supports solid fill, stroke border, rounded corners,
@@ -1054,8 +1079,41 @@ impl Template {
         template.apply_compact_units();
         template.apply_plot_scope();
         template.apply_unit_labels();
+        template.apply_zone_bands();
         template.resolve_anchors();
         Ok(template)
+    }
+
+    /// Turn each plot's `color_by.zones` into concrete bands from the rider's
+    /// zones (`scene.rider_zones`), so the chart cache bands it like any other
+    /// `color_by`. W/kg isn't offered on plots (rider weight is set after
+    /// parsing), so only power and heart rate resolve here. With no zones set,
+    /// the plot keeps whatever bands it was authored with.
+    fn apply_zone_bands(&mut self) {
+        let Some(zones) = self.scene.rider_zones.clone() else {
+            return;
+        };
+        for el in &mut self.elements {
+            if let Element::Plot(c) = el
+                && let Some(cb) = &mut c.color_by
+                && cb.zones == Some(true)
+            {
+                let bands = zones.bands_for(cb.attr(), None);
+                if bands.is_empty() {
+                    continue;
+                }
+                cb.unit = None;
+                cb.bands = Some(
+                    bands
+                        .into_iter()
+                        .map(|(max, color)| ColorBand {
+                            max: max.is_finite().then_some(max),
+                            color,
+                        })
+                        .collect(),
+                );
+            }
+        }
     }
 
     /// Fill the scene-wide unit system (`scene.units`) into every unit-bearing
@@ -1550,6 +1608,40 @@ mod tests {
             _ => None,
         });
         assert_eq!(v_speed.unwrap().compact_units, Some(true));
+    }
+
+    #[test]
+    fn rider_zones_fill_plot_bands_and_are_never_serialized() {
+        let raw = serde_json::json!({
+            "scene": { "width": 100, "height": 100, "rider_zones": { "ftp": 250, "threshold_hr": 170 } },
+            "elements": [
+                { "type": "plot", "id": "p", "x": 0, "y": 0, "width": 100, "height": 100,
+                  "value": "power", "color_by": { "value": "power", "zones": true,
+                  "bands": [{ "color": "#123456" }] } },
+                { "type": "plot", "id": "q", "x": 0, "y": 0, "width": 100, "height": 100,
+                  "value": "speed", "color_by": { "value": "speed", "zones": true,
+                  "bands": [{ "max": 30, "color": "#123456" }] } }
+            ]
+        });
+        let t = Template::from_value(raw).unwrap();
+        let bands = |i: usize| match &t.elements[i] {
+            Element::Plot(c) => c.color_by.as_ref().unwrap().resolved_bands(),
+            _ => unreachable!(),
+        };
+        let p = bands(0);
+        assert_eq!(p.len(), 7);
+        assert!((p[0].0 - 137.5).abs() < 1e-9);
+        // Zones don't apply to speed: the authored bands stay.
+        assert_eq!(bands(1)[0].1, "#123456");
+        // Zones belong to the rider, not the template.
+        let out = serde_json::to_value(&t).unwrap();
+        assert!(out["scene"].get("rider_zones").is_none());
+        assert!(t.elements.iter().all(|e| {
+            serde_json::to_value(e)
+                .unwrap()
+                .get("rider_zones")
+                .is_none()
+        }));
     }
 
     #[test]

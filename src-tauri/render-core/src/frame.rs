@@ -55,6 +55,27 @@ fn resolve_range_bound(bound: &RangeBound, range: Option<(f64, f64)>, fallback: 
     }
 }
 
+/// Color of the rider's zone that `metric` is in at `frame_idx`, for elements
+/// with `color_by_zone` on. `None` when the option is off, zones don't apply
+/// to the metric, the rider hasn't set them, or the activity lacks the metric
+/// — callers then draw with their authored colors.
+fn zone_color(
+    enabled: Option<bool>,
+    metric: &str,
+    ctx: &ElementCtx,
+    frame_idx: usize,
+) -> Option<String> {
+    if enabled != Some(true) || !ctx.activity.valid_attributes.iter().any(|a| a == metric) {
+        return None;
+    }
+    let zones = ctx.scene.rider_zones.as_ref()?;
+    let bands = zones.bands_for(metric, ctx.scene.rider_weight_kg);
+    let v = ctx
+        .activity
+        .get_metric(metric, frame_idx, ctx.scene.rider_weight_kg);
+    crate::zones::band_color(&bands, v).map(str::to_string)
+}
+
 /// Pixel-perfect bounding box for a single overlay element in overlay coordinates.
 #[derive(Debug, Clone, Serialize)]
 pub struct ElementBounds {
@@ -789,19 +810,30 @@ impl MeterConfig {
         }
     }
 
-    fn draw_segmented(&self, canvas: &Canvas, paint: &mut Paint, n: u32, frac: f32, radius: f32) {
+    fn draw_segmented(
+        &self,
+        canvas: &Canvas,
+        paint: &mut Paint,
+        n: u32,
+        frac: f32,
+        radius: f32,
+        zone: Option<&str>,
+    ) {
         let gap = self.gap.unwrap_or(0.0).max(0.0);
         let lit = (frac * n as f32).round() as u32;
         let grad = self.gradient.as_ref().filter(|g| !g.is_empty());
         for i in 0..n {
             let color = if i < lit {
                 let fill_op = self.fill_opacity.or(self.opacity);
-                let (r, g, b, a) = match grad {
-                    Some(stops) => {
+                let (r, g, b, a) = match (zone, grad) {
+                    (Some(zone), _) => hex_with_opacity(zone, fill_op),
+                    (None, Some(stops)) => {
                         let t = (i as f32 + 0.5) / n as f32;
                         lerp_gradient(stops, t, fill_op)
                     }
-                    None => hex_with_opacity(self.color.as_deref().unwrap_or("#ffffff"), fill_op),
+                    (None, None) => {
+                        hex_with_opacity(self.color.as_deref().unwrap_or("#ffffff"), fill_op)
+                    }
                 };
                 Some(Color::from_argb(a, r, g, b))
             } else {
@@ -856,9 +888,11 @@ impl OverlayElement for MeterConfig {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
+        let zone = zone_color(self.color_by_zone, &self.value, ctx, frame_idx);
+
         if let Some(n) = self.segments.filter(|n| *n >= 1) {
             let frac = self.fraction(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
-            self.draw_segmented(canvas, &mut paint, n, frac, radius);
+            self.draw_segmented(canvas, &mut paint, n, frac, radius, zone.as_deref());
             self.draw_border(canvas, &mut paint, radius);
             self.draw_scale(canvas, ctx, false);
             if rotation != 0.0 {
@@ -887,7 +921,11 @@ impl OverlayElement for MeterConfig {
         if frac > 0.0 {
             let fr = self.fill_rect(frac);
 
-            if let Some(stops) = self.gradient.as_ref().filter(|g| g.len() >= 2) {
+            if let Some(zone) = zone.as_deref() {
+                let fill_op = self.fill_opacity.or(self.opacity);
+                let (r, g, b, a) = hex_with_opacity(zone, fill_op);
+                paint.set_color(Color::from_argb(a, r, g, b));
+            } else if let Some(stops) = self.gradient.as_ref().filter(|g| g.len() >= 2) {
                 // Direction-aware gradient anchored to the full element bounds so
                 // the gradient position is stable as the fill grows — a half-full
                 // "up" meter shows the low-value colors at the bottom.
@@ -1028,6 +1066,7 @@ impl OverlayElement for GaugeConfig {
         let start = self.start_angle.unwrap_or(135.0);
         let sweep = self.sweep_angle.unwrap_or(270.0);
         let frac = self.fraction(ctx.activity, frame_idx, ctx.scene.rider_weight_kg);
+        let zone = zone_color(self.color_by_zone, &self.value, ctx, frame_idx);
 
         // Background circle.
         if let Some(bg_op) = self.background_opacity.filter(|&op| op > 0.0) {
@@ -1067,7 +1106,10 @@ impl OverlayElement for GaugeConfig {
                 .map(|g| g.len() >= 2)
                 .unwrap_or(false);
 
-            if has_gradient {
+            if let Some(zone) = zone.as_deref() {
+                arc_paint.set_color(self.argb(Some(zone), self.opacity));
+                canvas.draw_arc(oval, start, progress_sweep, false, &arc_paint);
+            } else if has_gradient {
                 let grad = self.gradient.as_ref().unwrap();
                 let n = grad.len();
                 let colors: Vec<Color> = grad
@@ -1119,7 +1161,7 @@ impl OverlayElement for GaugeConfig {
             let cap_r = self.cap_radius.unwrap_or(arc_w / 2.0);
             let mut cap_paint = Paint::default();
             cap_paint.set_anti_alias(true);
-            cap_paint.set_color(self.argb(Some(cap_str), self.opacity));
+            cap_paint.set_color(self.argb(Some(zone.as_deref().unwrap_or(cap_str)), self.opacity));
             cap_paint.set_style(skia_safe::paint::Style::Fill);
             canvas.draw_circle((dot_x, dot_y), cap_r, &cap_paint);
         }
@@ -2386,6 +2428,80 @@ mod tests {
                 .unwrap();
             std::fs::write(format!("{dir}/color_by_e2e.png"), png.as_bytes()).unwrap();
         }
+    }
+
+    /// Zone coloring end to end: with the rider's FTP set, a meter fill, a
+    /// gauge's progress arc and a power plot's line take the zone colors; with
+    /// no zones the same meter keeps its authored color.
+    #[test]
+    fn color_by_zone_renders_zone_colors_end_to_end() {
+        use super::{SceneCache, render_frame};
+        use crate::activity::Activity;
+
+        // Synthetic power is 200 W at t = 0 and sweeps 140–260 W. With
+        // FTP 200 that's zone 4 (180–210 W, yellow) at the first frame, and
+        // the sweep crosses zones 2 to 5.
+        let build = |zones: Option<serde_json::Value>| {
+            let mut scene = serde_json::json!({ "width": 1280, "height": 720 });
+            if let Some(z) = zones {
+                scene["rider_zones"] = z;
+            }
+            let raw = serde_json::json!({
+                "scene": scene,
+                "elements": [
+                    { "type": "rect", "id": "bg", "x": 0, "y": 0, "width": 1280, "height": 720,
+                      "color": "#18181b" },
+                    { "type": "meter", "id": "m", "value": "power", "x": 40, "y": 40,
+                      "width": 80, "height": 400, "min": 0, "max": 400,
+                      "color": "#ffffff", "color_by_zone": true },
+                    { "type": "gauge", "id": "g", "value": "power", "x": 200, "y": 40,
+                      "width": 300, "height": 300, "min": 0, "max": 400,
+                      "arc_width": 30, "needle_width": 0, "hide_track": true,
+                      "progress_color": "#ffffff", "color_by_zone": true },
+                    { "type": "plot", "id": "p", "value": "power",
+                      "x": 600, "y": 420, "width": 600, "height": 240,
+                      "line": { "width": 8, "color": "#ffffff" },
+                      "color_by": { "value": "power", "mode": "line", "zones": true } }
+                ]
+            });
+            let mut template = Template::from_value(raw).unwrap();
+            template.scene.fps = 1;
+            let activity = Activity::synthetic(600)
+                .sample_for_scene(&template.scene, true)
+                .unwrap();
+            let cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+            render_frame(0, &cache, &activity, &template, None, None)
+        };
+        let px = |frame: &[u8], x: usize, y: usize| {
+            let i = (y * 1280 + x) * 4;
+            (frame[i + 2], frame[i + 1], frame[i])
+        };
+        let rgb = |hex: &str| {
+            let (r, g, b, _) = crate::color::parse_hex_color(hex);
+            (r, g, b)
+        };
+        let yellow = rgb("#eab308");
+
+        let frame = build(Some(serde_json::json!({ "ftp": 200 })));
+        // Meter: the fill covers the bottom half (200 of 400 W).
+        assert_eq!(px(&frame, 80, 400), yellow, "meter fill");
+        // Gauge: the progress arc starts at 135° (lower left) on radius 135.
+        let theta = 140f32.to_radians();
+        let (gx, gy) = (350.0 + theta.cos() * 135.0, 190.0 + theta.sin() * 135.0);
+        assert_eq!(px(&frame, gx as usize, gy as usize), yellow, "gauge arc");
+        // Plot: several zone colors along the line.
+        let zone_colors = crate::zones::ZONE_COLORS_7
+            .iter()
+            .filter(|hex| {
+                let c = rgb(hex);
+                (420..660).any(|y| (600..1200).any(|x| px(&frame, x, y) == c))
+            })
+            .count();
+        assert!(zone_colors >= 3, "zone-banded plot line, got {zone_colors}");
+
+        // No zones: the meter keeps its authored white fill.
+        let frame = build(None);
+        assert_eq!(px(&frame, 80, 400), (255, 255, 255), "meter without zones");
     }
 
     /// Mirrors the native_demo preview path when the user drags the timeline

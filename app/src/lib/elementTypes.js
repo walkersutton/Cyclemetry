@@ -174,6 +174,7 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {string} [unit] Unit token for band thresholds (e.g. 'mph'); absent = metric display unit.
  * @property {'fill'|'line'|'both'} [mode] What gets colored (default 'fill'; course plots always color the line).
  * @property {ColorBand[]} [bands] Ordered bands; absent falls back to built-in gradient bands.
+ * @property {boolean} [zones] Use the rider's power/heart-rate zones (Settings) as the bands; power and heart rate only.
  */
 
 /**
@@ -278,6 +279,7 @@ export function defaultColorBands(metric) {
  * @property {number} [scale_tick_width]
  * @property {string} [scale_suffix]
  * @property {number} [scale_ticks]
+ * @property {boolean} [color_by_zone] Fill in the rider's current power/heart-rate zone color (Settings).
  */
 
 /**
@@ -309,6 +311,7 @@ export function defaultColorBands(metric) {
  * @property {boolean} [hide_track]
  * @property {number} [opacity]
  * @property {number} [rotation]
+ * @property {boolean} [color_by_zone] Progress arc in the rider's current power/heart-rate zone color (Settings).
  */
 
 /**

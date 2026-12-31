@@ -576,6 +576,13 @@ export const intervalsConnect = (apiKey) =>
 export const intervalsDisconnect = () => invoke('intervals_disconnect')
 
 /**
+ * The connected athlete's cycling zones: FTP (W), threshold and max heart
+ * rate (bpm), power zone bounds (% of FTP) and heart-rate zone bounds (bpm).
+ * @returns {Promise<{ftp: number|null, threshold_hr: number|null, max_hr: number|null, power_zones: number[]|null, hr_zones: number[]|null}>}
+ */
+export const intervalsZones = () => invoke('intervals_zones')
+
+/**
  * One page (10 items) of the athlete's most recent activities, newest first.
  * @param {number} page - 1-based
  * @returns {Promise<{items: IntervalsActivity[], has_more: boolean}>}

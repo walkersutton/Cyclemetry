@@ -2333,6 +2333,7 @@ mod tests {
             opacity: None,
             rider_weight_kg: None,
             lap_gate: None,
+            rider_zones: None,
             layers: None,
             groups: Vec::new(),
             vars: std::collections::HashMap::new(),

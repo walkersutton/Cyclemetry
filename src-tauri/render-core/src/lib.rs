@@ -9,3 +9,4 @@ pub mod color;
 pub mod frame;
 pub mod template;
 pub mod units;
+pub mod zones;
