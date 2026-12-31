@@ -18,6 +18,7 @@ Community templates are browsable and installable directly from within Cyclemetr
 | **Stickers** | ![Stickers](stickers/preview.jpg) |
 | **Strava** | ![Strava](strava/preview.jpg) |
 | **Will** | ![Will](will/preview.jpg) |
+| **Zones** | ![Zones](zones/preview.jpg) |
 
 <!-- SHOWCASE_END -->
 

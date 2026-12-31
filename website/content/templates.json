@@ -115,5 +115,13 @@
     "previewUrl": "/templates/will/preview.jpg",
     "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/will",
     "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/will/will.json"
+  },
+  {
+    "name": "zones",
+    "displayName": "Zones",
+    "design": null,
+    "previewUrl": "/templates/zones/preview.jpg",
+    "githubUrl": "https://github.com/walkersutton/cyclemetry/tree/main/templates/zones",
+    "jsonUrl": "https://raw.githubusercontent.com/walkersutton/cyclemetry/main/templates/zones/zones.json"
   }
 ]
