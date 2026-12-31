@@ -567,7 +567,9 @@
       const result = await renderVideo(app)
       if (result?.cancelled) console.log('Render cancelled')
     } catch (err) {
-      app.errorMessage = err.message ?? 'Render failed'
+      const message = err?.message || String(err) || 'Render failed'
+      if (err?.renderContext) app.showRenderFailure(message, err.renderContext)
+      else app.errorMessage = message
     } finally {
       rendering = false
     }

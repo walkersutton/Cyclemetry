@@ -184,10 +184,23 @@ export default async function renderVideo(state) {
     }
     return { success: true, filename: outputPath }
   } catch (error) {
-    if (error.message?.toLowerCase().includes('cancelled')) {
+    // Tauri rejects with the backend's error string, not an Error.
+    const err = error instanceof Error ? error : new Error(String(error))
+    if (err.message.toLowerCase().includes('cancelled')) {
       return { success: false, cancelled: true }
     }
-    throw error
+    // The render itself failed (not a pre-flight check above), so the error
+    // toast offers "Report a problem" with these export details.
+    err.renderContext = {
+      export_format: exportFormat,
+      width: outputWidth,
+      height: outputHeight,
+      fps,
+      template: state.loadedTemplateFilename ?? null,
+      duration_seconds: renderEnd - renderStart,
+      has_video: stitch != null,
+    }
+    throw err
   } finally {
     state.renderingVideo = false
     state.renderProgress = {

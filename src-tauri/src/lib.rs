@@ -1,4 +1,5 @@
 mod activity;
+mod diagnostics;
 mod intervals;
 mod recent;
 mod render;
@@ -1181,6 +1182,32 @@ fn backend_report_issue(title: String, body: String) -> Result<(), String> {
     );
     open_url(&url);
     Ok(())
+}
+
+/// "Report a problem" on a failed render: gathers the system, graphics card,
+/// encoder and recent log details and opens them as a prefilled GitHub issue in
+/// the browser. Nothing is sent from the app; the rider reviews and submits it.
+#[tauri::command]
+async fn backend_report_render_failure(
+    error: String,
+    context: Option<diagnostics::RenderReportContext>,
+) -> Result<(), String> {
+    let (title, body) = tokio::task::spawn_blocking(move || {
+        diagnostics::render_failure_report(&error, &context.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| format!("Could not gather report details: {e}"))?;
+    backend_report_issue(title, body)
+}
+
+/// Log target that keeps recent lines in memory for render problem reports.
+fn diagnostics_log_target() -> tauri_plugin_log::Target {
+    use tauri_plugin_log::fern;
+    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Dispatch(
+        fern::Dispatch::new()
+            .level(log::LevelFilter::Info)
+            .chain(fern::Output::call(diagnostics::record_log_line)),
+    ))
 }
 
 // ─── GPX upload / load ────────────────────────────────────────────────────────
@@ -2716,6 +2743,7 @@ pub fn run() {
             backend_delete_template,
             backend_save_template_preview,
             backend_report_issue,
+            backend_report_render_failure,
             backend_activity_distance_info,
             backend_activity_start_time_ms,
             backend_activity_metric_range,
@@ -2735,6 +2763,7 @@ pub fn run() {
                         .targets([
                             tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
                             tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Webview),
+                            diagnostics_log_target(),
                         ])
                         .build(),
                 )?;
@@ -2743,11 +2772,12 @@ pub fn run() {
                     tauri_plugin_log::Builder::new()
                         .level(log::LevelFilter::Info)
                         .level_for("tauri_plugin_updater", log::LevelFilter::Warn)
-                        .targets([tauri_plugin_log::Target::new(
-                            tauri_plugin_log::TargetKind::LogDir {
+                        .targets([
+                            tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
                                 file_name: Some("cyclemetry".into()),
-                            },
-                        )])
+                            }),
+                            diagnostics_log_target(),
+                        ])
                         .build(),
                 )?;
             }
