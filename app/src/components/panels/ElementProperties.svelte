@@ -1170,6 +1170,37 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
     setColorBy({ ...colorBy(), bands })
   }
 
+  // ── Color by zone (the rider's power / heart-rate zones from Settings) ────
+  // Meters and gauges take `color_by_zone`; plots set `color_by.zones`. W/kg
+  // isn't offered on plots: the renderer resolves plot zones before it knows
+  // the rider weight.
+  const ZONE_METRICS = ['power', 'power_to_weight', 'heartrate']
+  const PLOT_ZONE_METRICS = ['power', 'heartrate']
+  function zoneMissingHint(metric) {
+    if (app.hasZonesFor(metric)) return null
+    return metric === 'heartrate'
+      ? 'Add your threshold or max heart rate in Settings to see zone colors.'
+      : 'Add your FTP in Settings to see zone colors.'
+  }
+  // Whether a meter/gauge is drawing zone colors in place of its own.
+  function zoneOn(item) {
+    return item.color_by_zone === true && ZONE_METRICS.includes(item.value)
+  }
+  // Whether a plot's bands come from the rider's zones (so the band editor
+  // has nothing to do). With no zones set, the authored bands still apply.
+  function plotZonesActive(cb) {
+    return (
+      cb.zones === true &&
+      PLOT_ZONE_METRICS.includes(cb.value) &&
+      app.hasZonesFor(cb.value)
+    )
+  }
+  function setPlotZones(on) {
+    const cb = colorBy()
+    if (!cb) return
+    setColorBy({ ...cb, zones: on ? true : undefined })
+  }
+
   // Meter gradient stops (ordered min→max). Absent = solid `color`.
   function meterGradient() {
     return selected()?.item.gradient ?? []
@@ -1392,6 +1423,26 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
     app.updateElement(s.id, { min: 'min', max: 'max' })
   }
 </script>
+
+{#snippet zoneToggle(item)}
+  {#if ZONE_METRICS.includes(item.value)}
+    <label
+      class="flex items-center justify-between gap-3 rounded-[6px] border border-transparent bg-[var(--panel2)] px-2.5 py-2"
+    >
+      <span class="text-xs text-zinc-500">Color by zone</span>
+      <Switch
+        checked={item.color_by_zone === true}
+        ariaLabel="Color by zone"
+        onchange={(v) => update('color_by_zone', v ? true : undefined)}
+      />
+    </label>
+    {#if item.color_by_zone === true && zoneMissingHint(item.value)}
+      <p class="text-[10px] text-zinc-600 italic">
+        {zoneMissingHint(item.value)}
+      </p>
+    {/if}
+  {/if}
+{/snippet}
 
 <div class="h-full overflow-y-auto px-4 py-3">
   {#if app.selectedGroupId}
@@ -2183,6 +2234,23 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
               />
             </label>
           {/if}
+          {#if PLOT_ZONE_METRICS.includes(cb.value)}
+            <label
+              class="flex items-center justify-between gap-3 rounded-[6px] border border-transparent bg-[var(--panel2)] px-2.5 py-2"
+            >
+              <span class="text-xs text-zinc-500">Use my zones</span>
+              <Switch
+                checked={cb.zones === true}
+                ariaLabel="Use my zones"
+                onchange={setPlotZones}
+              />
+            </label>
+            {#if cb.zones === true && zoneMissingHint(cb.value)}
+              <p class="text-[10px] text-zinc-600 italic">
+                {zoneMissingHint(cb.value)} Until then the bands below apply.
+              </p>
+            {/if}
+          {/if}
           {#if COLOR_BY_UNITS[cb.value ?? 'gradient']}
             <label class="space-y-1 block">
               <span class="text-xs text-zinc-500">Threshold unit</span>
@@ -2193,50 +2261,52 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
               />
             </label>
           {/if}
-          <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-xs text-zinc-500"
-                >Bands — up to ({colorByUnitHint(cb)})</span
-              >
-              <button
-                type="button"
-                class="cursor-pointer text-xs text-primary hover:underline"
-                onclick={addColorBand}>+ band</button
-              >
-            </div>
-            {#each colorByBands() as band, i (i)}
-              <div class="flex gap-2 items-center">
-                {#if band.max != null}
-                  <Input
-                    type="number"
-                    value={band.max}
-                    step={1}
-                    class="w-20 shrink-0"
-                    oninput={(e) => {
-                      if (e.target.value !== '')
-                        updateColorBand(i, { max: Number(e.target.value) })
-                    }}
-                  />
-                {:else}
-                  <span class="w-20 shrink-0 text-center text-xs text-zinc-500"
-                    >above</span
-                  >
-                {/if}
-                <ColorInput
-                  value={band.color ?? '#ffffff'}
-                  vars={sceneVars}
-                  onchange={(v) => updateColorBand(i, { color: v })}
-                  class="flex-1 min-w-0"
-                />
+          {#if !plotZonesActive(cb)}
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-zinc-500"
+                  >Bands — up to ({colorByUnitHint(cb)})</span
+                >
                 <button
                   type="button"
-                  class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
-                  onclick={() => removeColorBand(i)}
-                  aria-label="Remove band">✕</button
+                  class="cursor-pointer text-xs text-primary hover:underline"
+                  onclick={addColorBand}>+ band</button
                 >
               </div>
-            {/each}
-          </div>
+              {#each colorByBands() as band, i (i)}
+                <div class="flex gap-2 items-center">
+                  {#if band.max != null}
+                    <Input
+                      type="number"
+                      value={band.max}
+                      step={1}
+                      class="w-20 shrink-0"
+                      oninput={(e) => {
+                        if (e.target.value !== '')
+                          updateColorBand(i, { max: Number(e.target.value) })
+                      }}
+                    />
+                  {:else}
+                    <span class="w-20 shrink-0 text-center text-xs text-zinc-500"
+                      >above</span
+                    >
+                  {/if}
+                  <ColorInput
+                    value={band.color ?? '#ffffff'}
+                    vars={sceneVars}
+                    onchange={(v) => updateColorBand(i, { color: v })}
+                    class="flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
+                    onclick={() => removeColorBand(i)}
+                    aria-label="Remove band">✕</button
+                  >
+                </div>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </section>
 
@@ -2748,60 +2818,66 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
       {#if (item.segments ?? 0) >= 1}
         <section class="mb-4 space-y-2">
           <p class="text-[10px] uppercase tracking-wider text-zinc-600">Fill</p>
-          <div class="flex items-center justify-between">
-            <span class="text-xs text-zinc-500">Gradient (min → max)</span>
-            <button
-              type="button"
-              class="cursor-pointer text-xs text-primary hover:underline"
-              onclick={addGradientStop}>+ stop</button
-            >
-          </div>
-          {#if meterGradient().length === 0}
-            <label class="space-y-1 block">
-              <span class="text-xs text-zinc-500">Color</span>
-              <ColorInput
-                value={item.color ?? '#ffffff'}
-                vars={sceneVars}
-                onchange={(v) => update('color', v)}
-              />
-            </label>
-          {/if}
-          {#each meterGradient() as stop, i (i)}
-            <div class="flex gap-2 items-center">
-              <ColorInput
-                value={stop ?? '#ffffff'}
-                vars={sceneVars}
-                onchange={(v) => updateGradientStop(i, v)}
-                class="flex-1 min-w-0"
-              />
+          {@render zoneToggle(item)}
+          {#if !zoneOn(item)}
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-zinc-500">Gradient (min → max)</span>
               <button
                 type="button"
-                class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
-                onclick={() => removeGradientStop(i)}
-                aria-label="Remove stop">✕</button
+                class="cursor-pointer text-xs text-primary hover:underline"
+                onclick={addGradientStop}>+ stop</button
               >
             </div>
-          {/each}
+            {#if meterGradient().length === 0}
+              <label class="space-y-1 block">
+                <span class="text-xs text-zinc-500">Color</span>
+                <ColorInput
+                  value={item.color ?? '#ffffff'}
+                  vars={sceneVars}
+                  onchange={(v) => update('color', v)}
+                />
+              </label>
+            {/if}
+            {#each meterGradient() as stop, i (i)}
+              <div class="flex gap-2 items-center">
+                <ColorInput
+                  value={stop ?? '#ffffff'}
+                  vars={sceneVars}
+                  onchange={(v) => updateGradientStop(i, v)}
+                  class="flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
+                  onclick={() => removeGradientStop(i)}
+                  aria-label="Remove stop">✕</button
+                >
+              </div>
+            {/each}
+          {/if}
         </section>
       {:else}
         <section class="mb-4 space-y-2">
           <p class="text-[10px] uppercase tracking-wider text-zinc-600">Fill</p>
-          <label class="space-y-1 block">
-            <span class="text-xs text-zinc-500">Low value</span>
-            <ColorInput
-              value={meterGradient()[0] ?? item.color ?? '#ffffff'}
-              vars={sceneVars}
-              onchange={(v) => updateContinuousGradientStop(0, v)}
-            />
-          </label>
-          <label class="space-y-1 block">
-            <span class="text-xs text-zinc-500">High value</span>
-            <ColorInput
-              value={meterGradient()[1] ?? item.color ?? '#ffffff'}
-              vars={sceneVars}
-              onchange={(v) => updateContinuousGradientStop(1, v)}
-            />
-          </label>
+          {@render zoneToggle(item)}
+          {#if !zoneOn(item)}
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Low value</span>
+              <ColorInput
+                value={meterGradient()[0] ?? item.color ?? '#ffffff'}
+                vars={sceneVars}
+                onchange={(v) => updateContinuousGradientStop(0, v)}
+              />
+            </label>
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">High value</span>
+              <ColorInput
+                value={meterGradient()[1] ?? item.color ?? '#ffffff'}
+                vars={sceneVars}
+                onchange={(v) => updateContinuousGradientStop(1, v)}
+              />
+            </label>
+          {/if}
           <label class="space-y-1 block">
             <span class="text-xs text-zinc-500">Opacity (0–1)</span>
             <OpacityControl
@@ -3078,6 +3154,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
             />
           </label>
         {/if}
+        {@render zoneToggle(item)}
         <div class="grid grid-cols-2 gap-2">
           <label class="space-y-1">
             <span class="text-xs text-zinc-500">Min</span>
@@ -3188,48 +3265,50 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
               onchange={(v) => update('arc_color', v || undefined)}
             />
           </label>
-          <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-xs text-zinc-500"
-                >Progress gradient (start → end)</span
-              >
-              <button
-                type="button"
-                class="cursor-pointer text-xs text-primary hover:underline"
-                onclick={addGradientStop}>+ stop</button
-              >
-            </div>
-            {#if meterGradient().length === 0}
-              <p class="text-[10px] text-zinc-600 italic">
-                No stops — uses progress color.
-              </p>
-            {/if}
-            {#each meterGradient() as stop, i (i)}
-              <div class="flex gap-2 items-center">
-                <ColorInput
-                  value={stop ?? '#ffffff'}
-                  vars={sceneVars}
-                  onchange={(v) => updateGradientStop(i, v)}
-                  class="flex-1 min-w-0"
-                />
+          {#if !zoneOn(item)}
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-zinc-500"
+                  >Progress gradient (start → end)</span
+                >
                 <button
                   type="button"
-                  class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
-                  onclick={() => removeGradientStop(i)}
-                  aria-label="Remove stop">✕</button
+                  class="cursor-pointer text-xs text-primary hover:underline"
+                  onclick={addGradientStop}>+ stop</button
                 >
               </div>
-            {/each}
-          </div>
-          <label class="space-y-1 block">
-            <span class="text-xs text-zinc-500">Progress color</span>
-            <ColorInput
-              value={item.progress_color ?? ''}
-              vars={sceneVars}
-              placeholder="none"
-              onchange={(v) => update('progress_color', v || undefined)}
-            />
-          </label>
+              {#if meterGradient().length === 0}
+                <p class="text-[10px] text-zinc-600 italic">
+                  No stops — uses progress color.
+                </p>
+              {/if}
+              {#each meterGradient() as stop, i (i)}
+                <div class="flex gap-2 items-center">
+                  <ColorInput
+                    value={stop ?? '#ffffff'}
+                    vars={sceneVars}
+                    onchange={(v) => updateGradientStop(i, v)}
+                    class="flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    class="cursor-pointer text-xs text-zinc-500 hover:text-red-400 px-1 shrink-0"
+                    onclick={() => removeGradientStop(i)}
+                    aria-label="Remove stop">✕</button
+                  >
+                </div>
+              {/each}
+            </div>
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Progress color</span>
+              <ColorInput
+                value={item.progress_color ?? ''}
+                vars={sceneVars}
+                placeholder="none"
+                onchange={(v) => update('progress_color', v || undefined)}
+              />
+            </label>
+          {/if}
           <label class="space-y-1 block">
             <span class="text-xs text-zinc-500">Needle color</span>
             <ColorInput

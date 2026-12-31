@@ -5,6 +5,7 @@
   import { formatHomePath } from '../../lib/utils.js'
   import Select from '../ui/Select.svelte'
   import RiderWeightField from '../ui/RiderWeightField.svelte'
+  import RiderZonesField from '../ui/RiderZonesField.svelte'
   import IntervalsConnectForm from '../ui/IntervalsConnectForm.svelte'
   import * as backend from '@/api/backend.js'
 
@@ -219,6 +220,16 @@
               'Used for W/kg. Stays on this device and is never saved to templates.',
               weightControl,
             )}
+            <!-- Powers "color by zone" on meters, gauges and plots. Like
+                 weight, never written into the template. -->
+            <div class="py-4">
+              <p class="text-sm font-medium text-zinc-100">Training zones</p>
+              <p class="mt-0.5 mb-3 text-[13px] text-zinc-400">
+                Used to color power and heart rate by zone. Stays on this device
+                and is never saved to templates.
+              </p>
+              <RiderZonesField intervalsConnected={intervals?.connected === true} />
+            </div>
           </div>
         </div>
 

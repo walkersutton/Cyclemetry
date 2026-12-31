@@ -180,6 +180,105 @@ pub async fn intervals_connect(api_key: String) -> Result<IntervalsStatus, Strin
     Ok(status_from(Some(&stored)))
 }
 
+// ─── Training zones ───────────────────────────────────────────────────────────
+
+/// One entry of the athlete's `sportSettings`. Intervals.icu returns many more
+/// fields; only the zone anchors and bounds are read.
+#[derive(Deserialize, Default)]
+struct ApiSportSettings {
+    #[serde(default)]
+    types: Vec<String>,
+    #[serde(default)]
+    ftp: Option<f64>,
+    #[serde(default)]
+    lthr: Option<f64>,
+    #[serde(default)]
+    max_hr: Option<f64>,
+    /// Upper bounds in % of FTP, lowest zone first (the last is usually a
+    /// sentinel like 999).
+    #[serde(default)]
+    power_zones: Option<Vec<serde_json::Value>>,
+    /// Upper bounds in bpm, lowest zone first (the last is the max HR).
+    #[serde(default)]
+    hr_zones: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+struct ApiAthleteSettings {
+    #[serde(default, rename = "sportSettings")]
+    sport_settings: Vec<ApiSportSettings>,
+}
+
+/// The rider's cycling zones as Intervals.icu has them, in the shape the
+/// editor stores in its Settings (and the renderer reads as `rider_zones`).
+#[derive(Serialize, Debug, PartialEq, Default)]
+pub struct IntervalsZones {
+    ftp: Option<f64>,
+    threshold_hr: Option<f64>,
+    max_hr: Option<f64>,
+    power_zones: Option<Vec<f64>>,
+    hr_zones: Option<Vec<f64>>,
+}
+
+fn numbers(values: Option<Vec<serde_json::Value>>) -> Option<Vec<f64>> {
+    let out: Vec<f64> = values?
+        .iter()
+        .filter_map(serde_json::Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
+fn positive(v: Option<f64>) -> Option<f64> {
+    v.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// Pick the cycling entry ("Ride", else any bike type, else the first) and
+/// keep only what zones need.
+fn zones_from(settings: ApiAthleteSettings) -> Option<IntervalsZones> {
+    let mut all = settings.sport_settings;
+    let pick = all
+        .iter()
+        .position(|s| s.types.iter().any(|t| t == "Ride"))
+        .or_else(|| {
+            all.iter()
+                .position(|s| s.types.iter().any(|t| t.contains("Ride")))
+        })
+        .unwrap_or(0);
+    if all.is_empty() {
+        return None;
+    }
+    let s = all.swap_remove(pick);
+    let zones = IntervalsZones {
+        ftp: positive(s.ftp),
+        threshold_hr: positive(s.lthr),
+        max_hr: positive(s.max_hr),
+        power_zones: numbers(s.power_zones),
+        hr_zones: numbers(s.hr_zones),
+    };
+    (zones != IntervalsZones::default()).then_some(zones)
+}
+
+/// Read the connected athlete's cycling FTP, heart-rate anchors and zone
+/// bounds, for coloring meters, gauges and plots by zone.
+#[tauri::command]
+pub async fn intervals_zones() -> Result<IntervalsZones, String> {
+    let api_key = require_key()?;
+    let resp = get("/athlete/0", &api_key).await?;
+    if !resp.status().is_success() {
+        return Err(api_error(resp, "zone lookup").await);
+    }
+    let settings: ApiAthleteSettings = resp
+        .json()
+        .await
+        .map_err(|e| format!("Intervals.icu athlete response malformed: {e}"))?;
+    zones_from(settings).ok_or_else(|| {
+        "Intervals.icu has no FTP or heart-rate zones for cycling yet. Set them under \
+         Settings → Cycling on intervals.icu, or enter them here."
+            .into()
+    })
+}
+
 fn require_key() -> Result<String, String> {
     load_key()
         .map(|s| s.api_key)
@@ -532,6 +631,25 @@ mod tests {
         assert_eq!(page2.len(), 10);
         assert_eq!(page2[0].id, "i14");
         assert_eq!(page2[9].id, "i5");
+    }
+
+    #[test]
+    fn reads_cycling_zones() {
+        let json = r#"{"sportSettings":[
+            {"types":["Run"],"ftp":null,"lthr":175,"max_hr":195,"hr_zones":[150,160]},
+            {"types":["Ride","VirtualRide"],"ftp":260,"lthr":182,"max_hr":200,
+             "power_zones":[55,75,90,105,120,150,999],
+             "hr_zones":[146,162,170,181,186,191,200]}
+        ]}"#;
+        let z = zones_from(serde_json::from_str(json).unwrap()).unwrap();
+        assert_eq!(z.ftp, Some(260.0));
+        assert_eq!(z.threshold_hr, Some(182.0));
+        assert_eq!(z.power_zones.as_ref().unwrap().len(), 7);
+        assert_eq!(z.hr_zones.as_ref().unwrap()[0], 146.0);
+
+        let empty = r#"{"sportSettings":[{"types":["Ride"]}]}"#;
+        assert!(zones_from(serde_json::from_str(empty).unwrap()).is_none());
+        assert!(zones_from(serde_json::from_str("{}").unwrap()).is_none());
     }
 
     #[test]
