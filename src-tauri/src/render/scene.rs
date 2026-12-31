@@ -100,7 +100,83 @@ impl RenderProgress {
 }
 
 /// Full video render pipeline.
+///
+/// A stitched (MP4) export that fails on a hardware H.264 encoder is run
+/// once more on a software encoder, so a GPU encoder that passes the
+/// one-frame preflight but breaks partway through a real export (a driver
+/// bug, a session limit) costs the rider time instead of the export.
+///
+/// TODO(Jan 2027): this retry is a safety net for the NVENC / Quick Sync /
+/// AMF encoders added on Dec 30, 2026, which nobody could test on real
+/// Windows or Linux GPUs before release. If logs and bug reports show no
+/// "retrying with a software encoder" lines by the end of January 2027,
+/// remove the retry (this wrapper, `should_retry_in_software` and the
+/// `skip_hardware` flag) and rename `render_video_attempt` back.
+#[allow(clippy::too_many_arguments)]
 pub fn render_video(
+    gpx_path: &str,
+    template: &Template,
+    output_path: &str,
+    fonts_dir: &str,
+    assets_dirs: &[&str],
+    export_format: ExportFormat,
+    stitch: Option<&StitchOptions>,
+    full_frame: bool,
+    progress: &RenderProgress,
+) -> Result<(), String> {
+    let mut used_hardware = false;
+    let first = render_video_attempt(
+        gpx_path,
+        template,
+        output_path,
+        fonts_dir,
+        assets_dirs,
+        export_format,
+        stitch,
+        full_frame,
+        progress,
+        false,
+        &mut used_hardware,
+    );
+    match first {
+        Err(e) if should_retry_in_software(used_hardware, &e, progress) => {
+            log::warn!(
+                "render_video: hardware H.264 export failed, retrying with a software encoder: {e}"
+            );
+            progress.frames_rendered.store(0, Ordering::Relaxed);
+            render_video_attempt(
+                gpx_path,
+                template,
+                output_path,
+                fonts_dir,
+                assets_dirs,
+                export_format,
+                stitch,
+                full_frame,
+                progress,
+                true,
+                &mut used_hardware,
+            )
+        }
+        other => other,
+    }
+}
+
+/// Whether a failed render is worth one more try on a software encoder:
+/// only when it ran on a hardware H.264 encoder, and not when the rider
+/// cancelled or the disk filled up, which a retry can't fix.
+fn should_retry_in_software(used_hardware: bool, error: &str, progress: &RenderProgress) -> bool {
+    used_hardware
+        && !progress.cancelled.load(Ordering::Relaxed)
+        && error != "Render cancelled"
+        && !error.starts_with("The disk filled up")
+}
+
+/// One run of the render pipeline. With `skip_hardware`, a stitched export
+/// uses only software H.264 encoders. `used_hardware` is set once a
+/// hardware H.264 encoder has been chosen for a stitched export.
+#[allow(clippy::too_many_arguments)]
+fn render_video_attempt(
     gpx_path: &str,
     template: &Template,
     output_path: &str,
@@ -116,6 +192,8 @@ pub fn render_video(
     // full canvas anyway, so the internal crop is pure efficiency).
     full_frame: bool,
     progress: &RenderProgress,
+    skip_hardware: bool,
+    used_hardware: &mut bool,
 ) -> Result<(), String> {
     log::info!(
         "render_video: start gpx={gpx_path}, output={output_path}, assets_dirs={assets_dirs:?}"
@@ -223,7 +301,8 @@ pub fn render_video(
     let ffmpeg_bin = resolve_ffmpeg();
     // The stitched output is the full canvas, rounded up to even dimensions.
     let export_size = ((full_w + 1) & !1, (full_h + 1) & !1);
-    let encoder = select_ffmpeg_encoder(&ffmpeg_bin, export_format, export_size)?;
+    let encoder = select_ffmpeg_encoder(&ffmpeg_bin, export_format, export_size, skip_hardware)?;
+    *used_hardware = export_format == ExportFormat::Stitched && encoder.mode == "hardware";
     log::info!(
         "render_video: spawning FFmpeg from {ffmpeg_bin} with {} ({})",
         encoder.codec,
@@ -938,12 +1017,17 @@ const PREFLIGHT_DEFAULT_SIZE: (u32, u32) = (640, 360);
 
 /// First stitched encoder that is listed and passes `preflight`. An encoder
 /// that fails preflight is skipped rather than ending the search.
+/// With `skip_hardware`, only software encoders are considered.
 fn select_stitched_encoder(
     encoders: Option<&HashSet<String>>,
+    skip_hardware: bool,
     preflight: impl Fn(&str, &'static str) -> Result<(), String>,
 ) -> Result<FfmpegEncoder, String> {
     let mut failures = Vec::new();
     for (codec, mode) in STITCHED_ENCODERS {
+        if skip_hardware && mode == "hardware" {
+            continue;
+        }
         if !encoder_is_listed(encoders, codec) {
             continue;
         }
@@ -981,11 +1065,14 @@ fn select_stitched_encoder(
 /// Stitched (H.264): see [`STITCHED_ENCODERS`].
 ///
 /// `export_size` is the stitched output's size, used to preflight hardware
-/// H.264 encoders at the size they'll really encode.
+/// H.264 encoders at the size they'll really encode. `skip_hardware` limits
+/// a stitched export to software H.264 encoders (the retry in
+/// [`render_video`]).
 fn select_ffmpeg_encoder(
     ffmpeg_bin: &str,
     format: ExportFormat,
     export_size: (u32, u32),
+    skip_hardware: bool,
 ) -> Result<FfmpegEncoder, String> {
     if let Ok(codec) = std::env::var("CYCLEMETRY_FFMPEG_CODEC") {
         let codec = codec.trim();
@@ -1018,7 +1105,7 @@ fn select_ffmpeg_encoder(
     };
 
     if format == ExportFormat::Stitched {
-        return select_stitched_encoder(encoders.as_ref(), |codec, mode| {
+        return select_stitched_encoder(encoders.as_ref(), skip_hardware, |codec, mode| {
             preflight_ffmpeg_encoder_at(ffmpeg_bin, codec, preflight_size(mode, export_size))
         });
     }
@@ -1280,7 +1367,7 @@ mod tests {
         // The LGPL FFmpeg bundled on Windows/Linux has no libx264 (issue #72).
         // With no working GPU encoder, it falls back to libopenh264.
         let lgpl = encoder_set(&["libopenh264", "h264_nvenc", "prores_ks"]);
-        let encoder = select_stitched_encoder(Some(&lgpl), |codec, _| {
+        let encoder = select_stitched_encoder(Some(&lgpl), false, |codec, _| {
             if codec == "h264_nvenc" {
                 Err("Cannot load nvcuda.dll".to_string())
             } else {
@@ -1293,14 +1380,14 @@ mod tests {
 
         // A full build still prefers libx264.
         let gpl = encoder_set(&["libopenh264", "libx264"]);
-        let encoder = select_stitched_encoder(Some(&gpl), |_, _| Ok(())).unwrap();
+        let encoder = select_stitched_encoder(Some(&gpl), false, |_, _| Ok(())).unwrap();
         assert_eq!(encoder.codec, "libx264");
     }
 
     #[test]
     fn stitched_falls_through_failed_preflights() {
         // Encoder listing unavailable: every candidate is tried in turn.
-        let encoder = select_stitched_encoder(None, |codec, _| {
+        let encoder = select_stitched_encoder(None, false, |codec, _| {
             if codec == "libopenh264" {
                 Ok(())
             } else {
@@ -1310,7 +1397,8 @@ mod tests {
         .unwrap();
         assert_eq!(encoder.codec, "libopenh264");
 
-        let err = select_stitched_encoder(None, |_, _| Err("broken".to_string())).unwrap_err();
+        let err =
+            select_stitched_encoder(None, false, |_, _| Err("broken".to_string())).unwrap_err();
         assert!(err.contains("libopenh264: broken"), "got {err}");
     }
 
@@ -1327,12 +1415,12 @@ mod tests {
         ]);
 
         // NVIDIA card: NVENC wins.
-        let encoder = select_stitched_encoder(Some(&bundled), |_, _| Ok(())).unwrap();
+        let encoder = select_stitched_encoder(Some(&bundled), false, |_, _| Ok(())).unwrap();
         assert_eq!(encoder.codec, "h264_nvenc");
         assert_eq!(encoder.mode, "hardware");
 
         // Intel only: NVENC fails, Quick Sync wins.
-        let encoder = select_stitched_encoder(Some(&bundled), |codec, _| match codec {
+        let encoder = select_stitched_encoder(Some(&bundled), false, |codec, _| match codec {
             "h264_nvenc" => Err("no NVIDIA driver".to_string()),
             _ => Ok(()),
         })
@@ -1340,7 +1428,7 @@ mod tests {
         assert_eq!(encoder.codec, "h264_qsv");
 
         // AMD only: NVENC and Quick Sync fail, AMF wins.
-        let encoder = select_stitched_encoder(Some(&bundled), |codec, _| match codec {
+        let encoder = select_stitched_encoder(Some(&bundled), false, |codec, _| match codec {
             "h264_nvenc" | "h264_qsv" => Err("no device".to_string()),
             _ => Ok(()),
         })
@@ -1348,7 +1436,8 @@ mod tests {
         assert_eq!(encoder.codec, "h264_amf");
 
         // Every failure is reported when nothing works.
-        let err = select_stitched_encoder(Some(&bundled), |_, _| Err("x".to_string())).unwrap_err();
+        let err = select_stitched_encoder(Some(&bundled), false, |_, _| Err("x".to_string()))
+            .unwrap_err();
         for codec in ["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"] {
             assert!(err.contains(&format!("{codec}: x")), "got {err}");
         }
@@ -1357,7 +1446,7 @@ mod tests {
     #[test]
     fn mac_still_prefers_videotoolbox() {
         let mac = encoder_set(&["h264_videotoolbox", "libx264", "prores_videotoolbox"]);
-        let encoder = select_stitched_encoder(Some(&mac), |_, _| Ok(())).unwrap();
+        let encoder = select_stitched_encoder(Some(&mac), false, |_, _| Ok(())).unwrap();
         assert_eq!(encoder.codec, "h264_videotoolbox");
     }
 
@@ -1380,5 +1469,35 @@ mod tests {
     fn hardware_preflights_at_export_size() {
         assert_eq!(preflight_size("hardware", (3840, 2160)), (3840, 2160));
         assert_eq!(preflight_size("software", (3840, 2160)), (640, 360));
+    }
+
+    #[test]
+    fn software_retry_skips_hardware_encoders() {
+        let bundled = encoder_set(&["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"]);
+        let encoder = select_stitched_encoder(Some(&bundled), true, |_, _| Ok(())).unwrap();
+        assert_eq!(encoder.codec, "libopenh264");
+        assert_eq!(encoder.mode, "software");
+    }
+
+    #[test]
+    fn retries_only_failed_hardware_exports() {
+        let progress = RenderProgress::new();
+        let err = "FFmpeg failed (exit status: 1): [h264_nvenc] OpenEncodeSessionEx failed";
+        assert!(should_retry_in_software(true, err, &progress));
+        // Software encoders aren't retried.
+        assert!(!should_retry_in_software(false, err, &progress));
+        // Neither are a cancel or a full disk.
+        assert!(!should_retry_in_software(
+            true,
+            "Render cancelled",
+            &progress
+        ));
+        assert!(!should_retry_in_software(
+            true,
+            "The disk filled up while writing the video, so the export could not be saved.",
+            &progress
+        ));
+        progress.cancel();
+        assert!(!should_retry_in_software(true, err, &progress));
     }
 }

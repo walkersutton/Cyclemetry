@@ -6,6 +6,8 @@
 
 ## Later
 
+- [ ] **Remove the software retry for hardware MP4 exports (late Jan 2027).** Since Dec 30, 2026, a stitched export that fails on NVENC, Quick Sync, AMF or VideoToolbox is run again on a software encoder (`render_video` in `src-tauri/src/render/scene.rs`). It was added because the GPU encoders couldn't be tested on real Windows or Linux machines before release. If logs and bug reports show no "retrying with a software encoder" lines in the following few weeks, take the retry out.
+
 - [x] **Donation backend for the Fund the App page.** Donations go through Stripe Checkout (`website/app/api/donate/`), and the $99/year goal bar reads the running total from Stripe.
 
 - [x] **Move overlay trim ears to the bottom timeline.** The left sidebar already has draggable handles for `scene.start` / `scene.end`; move or duplicate that interaction on the bottom playback timeline so users can trim the overlay window where they scrub. The ears should bracket the overlay window within the full activity range, similar to the distance-reference dot, and keep the sidebar inputs in sync.
