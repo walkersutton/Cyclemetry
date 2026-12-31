@@ -4,7 +4,6 @@
   // the "2" of "260" never becomes a real 2 W FTP mid-typing. Zones stay on
   // this device and are never saved into a template.
   import { getContext, untrack } from 'svelte'
-  import * as backend from '@/api/backend.js'
 
   const app = getContext('app')
 
@@ -76,8 +75,7 @@
     error = null
     note = null
     try {
-      const z = await backend.intervalsZones()
-      app.riderZones = { ...z, source: 'intervals' }
+      await app.syncIntervalsZones()
       note = 'Using your Intervals.icu cycling zones.'
     } catch (err) {
       error = err?.message ?? String(err)

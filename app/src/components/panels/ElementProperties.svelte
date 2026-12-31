@@ -1178,9 +1178,36 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
   const PLOT_ZONE_METRICS = ['power', 'heartrate']
   function zoneMissingHint(metric) {
     if (app.hasZonesFor(metric)) return null
+    if (zoneSync.busy) return 'Reading your Intervals.icu zones…'
+    if (zoneSync.error) return zoneSync.error
+    if (app.intervalsConnected) return null
     return metric === 'heartrate'
-      ? 'Add your threshold or max heart rate in Settings to see zone colors.'
-      : 'Add your FTP in Settings to see zone colors.'
+      ? 'Add your threshold or max heart rate in Settings, or connect Intervals.icu, to see zone colors.'
+      : 'Add your FTP in Settings, or connect Intervals.icu, to see zone colors.'
+  }
+  // Turning zone colors on with no zones set pulls them from Intervals.icu
+  // when it's connected, so the rider never has to visit Settings for them.
+  let zoneSync = $state({ busy: false, error: null })
+  async function syncZonesFor(metric) {
+    if (app.hasZonesFor(metric) || zoneSync.busy) return
+    const connected =
+      app.intervalsConnected ?? (await app.refreshIntervalsConnected())
+    if (!connected) return
+    zoneSync = { busy: true, error: null }
+    try {
+      await app.syncIntervalsZones()
+      zoneSync = { busy: false, error: null }
+    } catch (err) {
+      zoneSync = { busy: false, error: err?.message ?? String(err) }
+    }
+  }
+  // Learn once whether Intervals.icu is connected, for the zone hints.
+  $effect(() => {
+    if (app.intervalsConnected === null) app.refreshIntervalsConnected()
+  })
+  function setZoneColors(item, on) {
+    update('color_by_zone', on ? true : undefined)
+    if (on) syncZonesFor(item.value)
   }
   // Whether a meter/gauge is drawing zone colors in place of its own.
   function zoneOn(item) {
@@ -1199,6 +1226,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
     const cb = colorBy()
     if (!cb) return
     setColorBy({ ...cb, zones: on ? true : undefined })
+    if (on) syncZonesFor(cb.value)
   }
 
   // Meter gradient stops (ordered min→max). Absent = solid `color`.
@@ -1424,6 +1452,21 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
   }
 </script>
 
+{#snippet zoneHint(metric, suffix)}
+  {#if zoneMissingHint(metric)}
+    <p class="text-[10px] text-zinc-600 italic">
+      {zoneMissingHint(metric)}{suffix}
+    </p>
+  {/if}
+  {#if !app.hasZonesFor(metric) && app.intervalsConnected && !zoneSync.busy}
+    <button
+      type="button"
+      class="cursor-pointer text-xs text-primary hover:underline"
+      onclick={() => syncZonesFor(metric)}>Use my Intervals.icu zones</button
+    >
+  {/if}
+{/snippet}
+
 {#snippet zoneToggle(item)}
   {#if ZONE_METRICS.includes(item.value)}
     <label
@@ -1433,13 +1476,11 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
       <Switch
         checked={item.color_by_zone === true}
         ariaLabel="Color by zone"
-        onchange={(v) => update('color_by_zone', v ? true : undefined)}
+        onchange={(v) => setZoneColors(item, v)}
       />
     </label>
-    {#if item.color_by_zone === true && zoneMissingHint(item.value)}
-      <p class="text-[10px] text-zinc-600 italic">
-        {zoneMissingHint(item.value)}
-      </p>
+    {#if item.color_by_zone === true}
+      {@render zoneHint(item.value, '')}
     {/if}
   {/if}
 {/snippet}
@@ -2245,10 +2286,11 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
                 onchange={setPlotZones}
               />
             </label>
-            {#if cb.zones === true && zoneMissingHint(cb.value)}
-              <p class="text-[10px] text-zinc-600 italic">
-                {zoneMissingHint(cb.value)} Until then the bands below apply.
-              </p>
+            {#if cb.zones === true}
+              {@render zoneHint(
+                cb.value,
+                zoneSync.busy ? '' : ' Until then the bands below apply.',
+              )}
             {/if}
           {/if}
           {#if COLOR_BY_UNITS[cb.value ?? 'gradient']}

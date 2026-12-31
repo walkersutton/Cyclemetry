@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte'
+  import { getContext, onMount } from 'svelte'
   import { Eye, EyeOff } from 'lucide-svelte'
   import { open as openExternal } from '@tauri-apps/plugin-shell'
   import * as backend from '@/api/backend.js'
@@ -9,11 +9,16 @@
   /** @type {{ onconnected: (status: import('@/api/backend.js').IntervalsStatus) => void, oncancel: () => void }} */
   let { onconnected, oncancel } = $props()
 
+  const app = getContext('app')
+
   let apiKey = $state('')
   // Only ever reveals what's being typed; a stored key never leaves the backend.
   let showKey = $state(false)
   let connecting = $state(false)
   let error = $state(null)
+  // Also pull in the rider's training zones for "color by zone". On unless
+  // they already have zones set, so connecting never overwrites their own.
+  let syncZones = $state(!app.riderZones)
   let keyInput = $state(null)
   let root = $state(null)
 
@@ -29,7 +34,14 @@
     connecting = true
     error = null
     try {
-      onconnected(await backend.intervalsConnect(apiKey))
+      const status = await backend.intervalsConnect(apiKey)
+      app.intervalsConnected = status.connected
+      if (syncZones) {
+        // Best effort: an account with no zones set still connects fine,
+        // and the zones can be pulled in later where they're used.
+        await app.syncIntervalsZones().catch(() => {})
+      }
+      onconnected(status)
     } catch (err) {
       error = err?.message ?? String(err)
     } finally {
@@ -95,6 +107,12 @@
       {connecting ? 'Checking…' : 'Connect'}
     </button>
   </form>
+  <label class="mt-3 flex cursor-pointer items-center gap-2">
+    <input type="checkbox" bind:checked={syncZones} class="accent-primary" />
+    <span class="text-[13px] text-zinc-300"
+      >Also use my power and heart-rate zones for zone colors</span
+    >
+  </label>
   {#if error}
     <p
       role="alert"

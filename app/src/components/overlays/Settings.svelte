@@ -65,6 +65,7 @@
     } catch {
       intervals = { connected: false, athlete: null }
     }
+    app.intervalsConnected = intervals.connected
   }
 
   async function handleIntervalsDisconnect() {
@@ -72,6 +73,7 @@
     try {
       await backend.intervalsDisconnect()
       intervals = { connected: false, athlete: null }
+      app.intervalsConnected = false
     } catch (err) {
       app.errorMessage = `Could not disconnect Intervals.icu: ${err?.message ?? err}`
     } finally {
