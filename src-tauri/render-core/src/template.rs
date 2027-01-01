@@ -298,6 +298,9 @@ impl Element {
                 if let Some(line) = c.line.as_mut() {
                     line.width = line.width.map(|v| v * f32f);
                 }
+                if let Some(playhead) = c.playhead.as_mut() {
+                    playhead.width = Some(playhead.width.unwrap_or(3.0) * f32f);
+                }
                 if let Some(pl) = c.point_label.as_mut() {
                     pl.font_size = pl.font_size.map(|v| v * f32f);
                     pl.x_offset = pl.x_offset.map(|v| v * f32f);
@@ -557,6 +560,19 @@ pub struct PlotConfig {
     pub markers: Option<Vec<CourseMarkerConfig>>,
     pub point_label: Option<PointLabelConfig>,
     pub rotation: Option<f32>,
+    /// Draw the series as bars, each the average of this many seconds of ride,
+    /// in place of the line and area fill. With `color_by` each bar takes one
+    /// color, so noisy power doesn't break into stripes. Ignored by course plots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_seconds: Option<f64>,
+    /// Opacity of the part of the chart the rider hasn't reached yet; absent =
+    /// the whole chart at full opacity. Ignored by course plots, which have
+    /// `line.future_opacity`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upcoming_opacity: Option<f32>,
+    /// Vertical line at the current position. Ignored by course plots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playhead: Option<PlayheadConfig>,
     /// X-axis basis for non-course scalar plots: "time" (default; evenly spaced
     /// samples) or "distance" (horizontal position = distance travelled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -566,6 +582,15 @@ pub struct PlotConfig {
     /// moving through the trimmed part of it). Absent = `scene.plot_scope`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayheadConfig {
+    /// Default white.
+    pub color: Option<String>,
+    /// Stroke width in px. Default 3.
+    pub width: Option<f32>,
+    pub opacity: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -970,6 +995,22 @@ impl PlotConfig {
         } else {
             self.point_label.as_ref()
         }
+    }
+
+    /// Bar length in seconds when the plot draws as bars.
+    pub fn effective_bar_seconds(&self) -> Option<f64> {
+        self.bar_seconds
+            .filter(|s| !self.is_course() && s.is_finite() && *s > 0.0)
+    }
+
+    pub fn effective_upcoming_opacity(&self) -> Option<f32> {
+        self.upcoming_opacity
+            .filter(|_| !self.is_course())
+            .map(|o| o.clamp(0.0, 1.0))
+    }
+
+    pub fn effective_playhead(&self) -> Option<&PlayheadConfig> {
+        self.playhead.as_ref().filter(|_| !self.is_course())
     }
 
     pub fn line_width(&self) -> f32 {

@@ -8,7 +8,7 @@ use skia_safe::{
 };
 
 use crate::color::to_skia_color;
-use crate::template::{CourseMarkerConfig, PlotConfig, PointLabelConfig};
+use crate::template::{CourseMarkerConfig, PlayheadConfig, PlotConfig, PointLabelConfig};
 use crate::units;
 
 /// Banded per-segment coloring driven by a second attribute (`color_by`).
@@ -109,6 +109,46 @@ pub struct ChartData {
     pub frame_points: Vec<(f64, f64)>,
     /// Raw `color_by` series aligned with `x`/`y`.
     pub color: Vec<f64>,
+    /// Ride time of each vertex in seconds. Only needed for bar plots.
+    pub seconds: Vec<f64>,
+}
+
+/// One bar of a bar plot: the average of a stretch of ride.
+#[derive(Debug, Clone, Copy)]
+struct Bar {
+    x0: f64,
+    x1: f64,
+    y: f64,
+    /// Average of the `color_by` series in display units (0 without one).
+    color: f64,
+}
+
+/// Share of each bar's slot left empty, so neighbours read as separate bars.
+const BAR_GAP: f32 = 0.2;
+
+/// Average the series over consecutive `len`-second stretches of ride. Each bar
+/// spans from its first vertex to the next bar's, so the bars tile the x axis
+/// on a time axis and on a distance axis alike.
+fn bucket_bars(x: &[f64], y: &[f64], color: &[f64], seconds: &[f64], len: f64) -> Vec<Bar> {
+    let n = x.len().min(y.len()).min(seconds.len());
+    let bucket = |i: usize| ((seconds[i] - seconds[0]) / len).floor();
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let mut bars = Vec::new();
+    let mut start = 0;
+    while start < n {
+        let mut end = start + 1;
+        while end < n && bucket(end) == bucket(start) {
+            end += 1;
+        }
+        bars.push(Bar {
+            x0: x[start],
+            x1: x[end.min(n - 1)],
+            y: mean(&y[start..end]),
+            color: color.get(start..end).map_or(0.0, mean),
+        });
+        start = end;
+    }
+    bars
 }
 
 /// Immutable, pre-rendered chart background plus the coordinate mapping needed
@@ -163,6 +203,10 @@ pub struct ChartCache {
     pub line_width: f32,
     /// Banded coloring by a second attribute (None = single-color plot).
     pub banding: Option<Banding>,
+    /// Opacity for the part of a scalar chart ahead of the rider.
+    pub upcoming_opacity: Option<f32>,
+    /// Vertical line at the rider's position on a scalar chart.
+    pub playhead: Option<PlayheadConfig>,
 }
 
 impl ChartCache {
@@ -174,6 +218,7 @@ impl ChartCache {
             frame_distance,
             frame_points,
             color: color_data,
+            seconds,
         } = data;
         if x_data.is_empty() || y_data.is_empty() {
             return None;
@@ -219,14 +264,6 @@ impl ChartCache {
             None
         };
 
-        // Add some vertical padding so the line doesn't hug the top/bottom edges.
-        let y_pad = (y_max - y_min) * margin;
-        let (y_min_out, y_max_out) = if is_course {
-            (y_min, y_max)
-        } else {
-            (y_min - y_pad, y_max + y_pad)
-        };
-
         // Band thresholds are authored in display units; convert the color
         // series once so lookups compare like with like.
         let banding = config.color_by.as_ref().and_then(|cb| {
@@ -243,6 +280,30 @@ impl ChartCache {
             })
         });
 
+        // Falls back to the line and fill when there's no ride time to bucket by.
+        let bars = config
+            .effective_bar_seconds()
+            .filter(|_| seconds.len() == x_data.len())
+            .map(|len| {
+                let color = banding.as_ref().map_or(&[][..], |b| &b.data);
+                bucket_bars(&x_data, &y_data, color, &seconds, len)
+            });
+
+        // Add some vertical padding so the line doesn't hug the top/bottom
+        // edges. Bars stand on zero, so their heights compare honestly.
+        let (y_min_out, y_max_out) = match &bars {
+            Some(bars) => {
+                let low = bars.iter().map(|b| b.y).fold(0.0, f64::min);
+                let high = bars.iter().map(|b| b.y).fold(0.0, f64::max);
+                (low, high + (high - low) * margin)
+            }
+            None if is_course => (y_min, y_max),
+            None => {
+                let y_pad = (y_max - y_min) * margin;
+                (y_min - y_pad, y_max + y_pad)
+            }
+        };
+
         let background = render_chart_background(
             surf_w,
             surf_h,
@@ -258,6 +319,7 @@ impl ChartCache {
             config,
             geo.as_ref(),
             banding.as_ref(),
+            bars.as_deref(),
         );
 
         // Load the point-label typeface once (None when no label configured, or on course maps).
@@ -314,6 +376,8 @@ impl ChartCache {
             line_color: config.line_color(),
             line_width: config.line_width(),
             banding,
+            upcoming_opacity: config.effective_upcoming_opacity(),
+            playhead: config.effective_playhead().cloned(),
         })
     }
 
@@ -493,14 +557,41 @@ impl ChartCache {
 
     /// Draw onto a canvas: blit background then draw position marker for frame_idx.
     pub fn draw_on_canvas(&self, canvas: &Canvas, frame_idx: usize) {
-        // 1. Composite the cached chart background.
-        canvas.draw_image(
-            &self.background,
-            Point::new(self.x_offset as f32, self.y_offset as f32),
-            None,
-        );
+        // 1. Composite the cached chart background, dimmed ahead of the rider
+        //    when the plot asks for it.
+        let origin = Point::new(self.x_offset as f32, self.y_offset as f32);
+        let position = self.marker_position(frame_idx);
+        match (self.upcoming_opacity, position) {
+            (Some(upcoming), Some((pos_x, pos_y, _))) => {
+                let split = self.to_frame(self.data_to_pixel(pos_x, pos_y)).x;
+                let (w, h) = (
+                    self.background.width() as f32,
+                    self.background.height() as f32,
+                );
+                let mut dimmed = Paint::default();
+                dimmed.set_alpha_f(upcoming);
+                // Two clipped halves rather than one layered over the other, so
+                // a translucent fill isn't blended twice.
+                for (left, right, paint) in [
+                    (origin.x, split, None),
+                    (split, origin.x + w, Some(&dimmed)),
+                ] {
+                    canvas.save();
+                    canvas.clip_rect(
+                        Rect::from_ltrb(left, origin.y, right, origin.y + h),
+                        None,
+                        false,
+                    );
+                    canvas.draw_image(&self.background, origin, paint);
+                    canvas.restore();
+                }
+            }
+            _ => {
+                canvas.draw_image(&self.background, origin, None);
+            }
+        }
 
-        let Some((pos_x, pos_y, past_end)) = self.marker_position(frame_idx) else {
+        let Some((pos_x, pos_y, past_end)) = position else {
             return;
         };
 
@@ -571,7 +662,28 @@ impl ChartCache {
             self.draw_course_marker(canvas, marker);
         }
 
-        // 4. Draw position marker (the per-frame part).
+        // 4. Playhead, under the position marker.
+        if let Some(playhead) = &self.playhead {
+            let x = self.to_frame(self.data_to_pixel(pos_x, pos_y)).x;
+            let width = playhead.width.unwrap_or(3.0);
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_color(to_skia_color(
+                playhead.color.as_deref().unwrap_or("#ffffff"),
+                playhead.opacity,
+            ));
+            canvas.draw_rect(
+                Rect::from_xywh(
+                    x - width / 2.0,
+                    self.y_offset as f32,
+                    width,
+                    self.background.height() as f32,
+                ),
+                &paint,
+            );
+        }
+
+        // 5. Draw position marker (the per-frame part).
         {
             let abs_pt = self.to_frame(self.data_to_pixel(pos_x, pos_y));
 
@@ -602,7 +714,7 @@ impl ChartCache {
                 }
             }
 
-            // 5. Optional value label next to the marker (e.g. "960 M" /
+            // 6. Optional value label next to the marker (e.g. "960 M" /
             //    "3150 FT"), one line per unit, metric first.
             if let (Some(pl), Some(tf)) = (&self.point_label, &self.label_typeface) {
                 let raw = pos_y;
@@ -702,6 +814,7 @@ fn render_chart_background(
     config: &PlotConfig,
     geo: Option<&GeoMapping>,
     banding: Option<&Banding>,
+    bars: Option<&[Bar]>,
 ) -> skia_safe::Image {
     let DataBounds {
         x_min,
@@ -738,6 +851,28 @@ fn render_chart_background(
             };
         Point::new(px, py)
     };
+
+    if let Some(bars) = bars {
+        let alpha = config.fill_opacity().unwrap_or(1.0).clamp(0.0, 1.0);
+        let plain = config.fill_color();
+        for bar in bars {
+            let top = to_px(bar.x0, bar.y);
+            let base = to_px(bar.x0, 0.0).y;
+            let slot = to_px(bar.x1, bar.y).x - top.x;
+            if slot <= 0.0 {
+                continue;
+            }
+            let color = banding.map_or(plain.as_str(), |b| {
+                &b.bands[band_index(&b.bands, bar.color)].1
+            });
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_color(to_skia_color(color, Some(alpha)));
+            let width = (slot * (1.0 - BAR_GAP)).max(1.0);
+            canvas.draw_rect(Rect::from_ltrb(top.x, top.y, top.x + width, base), &paint);
+        }
+        return surface.image_snapshot();
+    }
 
     // Build the line path using PathBuilder (Path is immutable in skia-safe 0.93+)
     let mut pb = PathBuilder::new();
@@ -1292,5 +1427,66 @@ mod tests {
         let cache = cache.expect("course chart cache should build");
         assert!(cache.point_label.is_none());
         assert!(cache.label_typeface.is_none());
+    }
+
+    /// 20 s of power alternating 100/300 W every second, then 20 s of the same
+    /// around 400 W, colored by two bands split at 250 W.
+    fn bar_cache(extra: serde_json::Value) -> ChartCache {
+        let mut json = serde_json::json!({
+            "id": "bars", "value": "power",
+            "x": 0, "y": 0, "width": 400, "height": 100, "margin": 0,
+            "bar_seconds": 20,
+            "color_by": { "value": "power", "bands": [
+                { "max": 250, "color": "#0000ff" }, { "color": "#ff0000" }
+            ] }
+        });
+        json.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let config: PlotConfig = serde_json::from_value(json).unwrap();
+        let x: Vec<f64> = (0..40).map(|i| i as f64).collect();
+        let y: Vec<f64> = (0..40)
+            .map(|i| if i < 20 { 200.0 } else { 400.0 } + if i % 2 == 0 { -100.0 } else { 100.0 })
+            .collect();
+        ChartCache::build(
+            &config,
+            ChartData {
+                x: x.clone(),
+                color: y.clone(),
+                y,
+                seconds: x,
+                ..ChartData::default()
+            },
+            "/nonexistent",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn bars_average_each_stretch_into_one_color() {
+        let cache = bar_cache(serde_json::json!({}));
+        // First bar averages 200 W: all blue despite the 300 W samples, half
+        // as tall as the 400 W bar, and followed by a gap.
+        for x in [5, 50, 150] {
+            assert_eq!(pixel(&cache.background, x, 90), (0xff, 0, 0, 0xff));
+        }
+        assert_eq!(pixel(&cache.background, 50, 40), (0, 0, 0, 0));
+        assert_eq!(pixel(&cache.background, 180, 90), (0, 0, 0, 0));
+        assert_eq!(pixel(&cache.background, 250, 10), (0, 0, 0xff, 0xff));
+    }
+
+    #[test]
+    fn upcoming_part_is_dimmed_behind_a_playhead() {
+        let cache = bar_cache(serde_json::json!({
+            "upcoming_opacity": 0.5,
+            "playhead": { "color": "#00ff00", "width": 4 }
+        }));
+        let mut surface = skia_safe::surfaces::raster_n32_premul((400, 100)).unwrap();
+        cache.draw_on_canvas(surface.canvas(), 10);
+        let img = surface.image_snapshot();
+        let split = cache.data_to_pixel(10.0, 0.0).x as i32;
+        assert_eq!(pixel(&img, split, 10), (0, 0xff, 0, 0xff));
+        assert_eq!(pixel(&img, 20, 90).3, 0xff);
+        assert!((0x7e..=0x81).contains(&pixel(&img, 250, 90).3));
     }
 }
