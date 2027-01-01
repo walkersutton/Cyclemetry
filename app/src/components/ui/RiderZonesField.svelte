@@ -14,7 +14,13 @@
 
   const FIELDS = [
     { key: 'ftp', label: 'FTP', unit: 'W', min: 50, max: 700 },
-    { key: 'threshold_hr', label: 'Threshold HR', unit: 'bpm', min: 80, max: 230 },
+    {
+      key: 'threshold_hr',
+      label: 'Threshold HR',
+      unit: 'bpm',
+      min: 80,
+      max: 230,
+    },
     { key: 'max_hr', label: 'Max HR', unit: 'bpm', min: 80, max: 240 },
   ]
 
@@ -119,7 +125,9 @@
       onclick={useIntervals}
       disabled={importing}
       class="cursor-pointer text-xs text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-      >{importing ? 'Reading Intervals.icu…' : 'Use my Intervals.icu zones'}</button
+      >{importing
+        ? 'Reading Intervals.icu…'
+        : 'Use my Intervals.icu zones'}</button
     >
   {/if}
   {#if error}

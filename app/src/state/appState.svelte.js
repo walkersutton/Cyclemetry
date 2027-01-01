@@ -325,7 +325,8 @@ export function createAppState() {
     localStorage.setItem('riderWeightUnit', riderWeightUnit)
   })
   $effect(() => {
-    if (riderZones) localStorage.setItem('riderZones', JSON.stringify(riderZones))
+    if (riderZones)
+      localStorage.setItem('riderZones', JSON.stringify(riderZones))
     else localStorage.removeItem('riderZones')
   })
   $effect(() => {

@@ -230,7 +230,9 @@
                 Used to color power and heart rate by zone. Stays on this device
                 and is never saved to templates.
               </p>
-              <RiderZonesField intervalsConnected={intervals?.connected === true} />
+              <RiderZonesField
+                intervalsConnected={intervals?.connected === true}
+              />
             </div>
           </div>
         </div>
