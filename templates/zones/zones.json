@@ -7,60 +7,38 @@
     "color": "$text",
     "opacity": 1,
     "vars": {
-      "panel": "#0e1116",
-      "text": "#f4f6f7",
-      "muted": "#ffffff99"
+      "panel": "#000000",
+      "text": "#ffffff",
+      "muted": "#ffffffb3"
     },
     "editor": {
       "groups": [
         {
-          "id": "group-charts",
-          "name": "zone charts",
+          "id": "group-effort",
+          "name": "power and heart rate",
           "element_ids": [
-            "label-power-chart",
-            "plot-power",
-            "label-hr-chart",
-            "plot-hr"
-          ]
-        },
-        {
-          "id": "group-power",
-          "name": "power",
-          "element_ids": [
-            "label-power",
+            "box-effort",
             "value-power",
             "label-watts",
-            "meter-power"
-          ]
-        },
-        {
-          "id": "group-hr",
-          "name": "heart rate",
-          "element_ids": [
-            "label-hr",
             "value-hr",
             "label-bpm",
-            "meter-hr"
+            "meter-zone"
           ]
         },
         {
-          "id": "group-stats",
-          "name": "ride stats",
+          "id": "group-ride",
+          "name": "speed and time",
           "element_ids": [
-            "label-cadence",
-            "value-cadence",
-            "label-speed",
+            "box-ride",
             "value-speed",
-            "label-time",
             "value-time"
           ]
         },
         {
-          "id": "group-panel",
-          "name": "panel",
+          "id": "group-chart",
+          "name": "zone chart",
           "element_ids": [
-            "panel",
-            "panel-divider"
+            "plot-power"
           ]
         }
       ]
@@ -68,60 +46,22 @@
   },
   "elements": [
     {
-      "type": "rect",
-      "id": "panel",
-      "x": 96,
-      "y": 1600,
-      "width": 3648,
-      "height": 480,
-      "color": "$panel",
-      "opacity": 0.78,
-      "radius": 28
-    },
-    {
-      "type": "rect",
-      "id": "panel-divider",
-      "x": 2464,
-      "y": 1640,
-      "width": 2,
-      "height": 400,
-      "color": "#ffffff",
-      "opacity": 0.12,
-      "radius": 0
-    },
-    {
-      "type": "label",
-      "id": "label-power-chart",
-      "text": "POWER",
-      "x": 144,
-      "y": 1656,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
-    },
-    {
       "type": "plot",
       "id": "plot-power",
       "value": "power",
-      "x": 144,
-      "y": 1684,
-      "width": 2280,
-      "height": 230,
-      "margin": 0.02,
-      "line": {
-        "width": 2,
-        "color": "#ffffff"
+      "x": 0,
+      "y": 1940,
+      "width": 3840,
+      "height": 220,
+      "margin": 0,
+      "bar_seconds": 10,
+      "upcoming_opacity": 0.45,
+      "playhead": {
+        "color": "#ffffff",
+        "width": 6
       },
       "fill": {
         "opacity": 1
-      },
-      "point": {
-        "color": "#ffffff",
-        "edge_color": "$panel",
-        "edge_width": 4,
-        "weight": 420
       },
       "color_by": {
         "value": "power",
@@ -159,255 +99,118 @@
       }
     },
     {
-      "type": "label",
-      "id": "label-hr-chart",
-      "text": "HEART RATE",
-      "x": 144,
-      "y": 1950,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
-    },
-    {
-      "type": "plot",
-      "id": "plot-hr",
-      "value": "heartrate",
-      "x": 144,
-      "y": 1972,
-      "width": 2280,
-      "height": 80,
-      "margin": 0.06,
-      "line": {
-        "width": 5
-      },
-      "point": {
-        "color": "#ffffff",
-        "edge_color": "$panel",
-        "edge_width": 4,
-        "weight": 300
-      },
-      "color_by": {
-        "value": "heartrate",
-        "mode": "line",
-        "zones": true,
-        "bands": [
-          {
-            "max": 146,
-            "color": "#9ca3af"
-          },
-          {
-            "max": 162,
-            "color": "#3b82f6"
-          },
-          {
-            "max": 170,
-            "color": "#22c55e"
-          },
-          {
-            "max": 181,
-            "color": "#eab308"
-          },
-          {
-            "max": 186,
-            "color": "#f97316"
-          },
-          {
-            "max": 191,
-            "color": "#ef4444"
-          },
-          {
-            "color": "#a855f7"
-          }
-        ]
-      }
-    },
-    {
-      "type": "label",
-      "id": "label-power",
-      "text": "POWER",
-      "x": 2504,
-      "y": 1656,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
+      "type": "rect",
+      "id": "box-effort",
+      "x": 192,
+      "y": 108,
+      "width": 900,
+      "height": 260,
+      "color": "$panel",
+      "opacity": 0.6,
+      "radius": 0
     },
     {
       "type": "value",
       "id": "value-power",
       "value": "power",
-      "x": 2504,
-      "y": 1810,
-      "font_size": 170,
+      "x": 236,
+      "y": 330,
+      "font_size": 180,
+      "font": "Geist-ExtraBoldItalic.ttf",
       "color": "$text",
       "decimal_rounding": 0,
       "tabular_figures": true,
-      "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf"
+      "vertical_align": "baseline"
     },
     {
       "type": "label",
       "id": "label-watts",
-      "text": "W",
-      "x": 2924,
-      "y": 1810,
-      "font_size": 44,
+      "text": "WATTS",
+      "x": 244,
+      "y": 170,
+      "font_size": 36,
+      "font": "Geist-SemiBold.ttf",
       "color": "$muted",
-      "letter_spacing": 3,
       "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf"
-    },
-    {
-      "type": "meter",
-      "id": "meter-power",
-      "value": "power",
-      "x": 2504,
-      "y": 1844,
-      "width": 560,
-      "height": 22,
-      "min": 0,
-      "max": "max",
-      "direction": "right",
-      "radius": 11,
-      "background": "#ffffff",
-      "background_opacity": 0.12,
-      "color": "$text",
-      "color_by_zone": true
-    },
-    {
-      "type": "label",
-      "id": "label-hr",
-      "text": "HEART RATE",
-      "x": 3184,
-      "y": 1656,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
+      "letter_spacing": 3
     },
     {
       "type": "value",
       "id": "value-hr",
       "value": "heartrate",
-      "x": 3184,
-      "y": 1810,
-      "font_size": 170,
+      "x": 792,
+      "y": 330,
+      "font_size": 100,
+      "font": "Geist-ExtraBoldItalic.ttf",
       "color": "$text",
       "decimal_rounding": 0,
       "tabular_figures": true,
-      "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf"
+      "vertical_align": "baseline"
     },
     {
       "type": "label",
       "id": "label-bpm",
       "text": "BPM",
-      "x": 3604,
-      "y": 1810,
-      "font_size": 44,
+      "x": 800,
+      "y": 170,
+      "font_size": 36,
+      "font": "Geist-SemiBold.ttf",
       "color": "$muted",
-      "letter_spacing": 3,
       "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf"
+      "letter_spacing": 3
     },
     {
       "type": "meter",
-      "id": "meter-hr",
-      "value": "heartrate",
-      "x": 3184,
-      "y": 1844,
-      "width": 500,
-      "height": 22,
-      "min": 90,
-      "max": 200,
+      "id": "meter-zone",
+      "value": "power",
+      "x": 192,
+      "y": 368,
+      "width": 900,
+      "height": 18,
+      "min": 0,
+      "max": 1,
       "direction": "right",
-      "radius": 11,
-      "background": "#ffffff",
-      "background_opacity": 0.12,
-      "color": "$text",
+      "color": "#ffffff",
       "color_by_zone": true
     },
     {
-      "type": "label",
-      "id": "label-cadence",
-      "text": "CADENCE",
-      "x": 2504,
-      "y": 1940,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
-    },
-    {
-      "type": "value",
-      "id": "value-cadence",
-      "value": "cadence",
-      "x": 2504,
-      "y": 2032,
-      "font_size": 72,
-      "color": "$text",
-      "decimal_rounding": 0,
-      "tabular_figures": true,
-      "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf",
-      "suffix": " rpm",
-      "suffix_mode": "custom"
-    },
-    {
-      "type": "label",
-      "id": "label-speed",
-      "text": "SPEED",
-      "x": 2844,
-      "y": 1940,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
-      "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
+      "type": "rect",
+      "id": "box-ride",
+      "x": 2884,
+      "y": 108,
+      "width": 764,
+      "height": 120,
+      "color": "$panel",
+      "opacity": 0.6,
+      "radius": 0
     },
     {
       "type": "value",
       "id": "value-speed",
       "value": "speed",
-      "x": 2844,
-      "y": 2032,
+      "x": 2924,
+      "y": 168,
       "font_size": 72,
+      "font": "Geist-SemiBold.ttf",
       "color": "$text",
       "decimal_rounding": 0,
       "tabular_figures": true,
-      "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf",
-      "suffix_mode": "auto"
-    },
-    {
-      "type": "label",
-      "id": "label-time",
-      "text": "TIME",
-      "x": 3184,
-      "y": 1940,
-      "font_size": 30,
-      "color": "$muted",
-      "letter_spacing": 3,
       "vertical_align": "middle",
-      "font": "Geist-SemiBold.ttf"
+      "suffix_mode": "auto"
     },
     {
       "type": "value",
       "id": "value-time",
       "value": "time",
-      "x": 3184,
-      "y": 2032,
+      "x": 3608,
+      "y": 168,
       "font_size": 72,
+      "font": "Geist-SemiBold.ttf",
       "color": "$text",
       "decimal_rounding": 0,
       "tabular_figures": true,
-      "vertical_align": "baseline",
-      "font": "Geist-SemiBold.ttf",
+      "vertical_align": "middle",
+      "text_align": "right",
       "time_format": "hh:mm:ss"
     }
   ]

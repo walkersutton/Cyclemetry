@@ -197,6 +197,9 @@ export const isLapMetric = (m) => LAP_METRICS.includes(m)
  * @property {CourseMarkerConfig[]} [markers]
  * @property {PointLabelConfig} [point_label]
  * @property {number} [rotation]
+ * @property {number} [bar_seconds] Draw non-course plots as bars, each the average of this many seconds of ride.
+ * @property {number} [upcoming_opacity] Opacity of the part of a non-course plot the rider hasn't reached.
+ * @property {{color?: string, width?: number, opacity?: number}} [playhead] Vertical line at the current position on a non-course plot.
  * @property {'distance'} [x_axis] Horizontal axis basis for non-course plots; absent = evenly spaced by time.
  * @property {'activity'|'overlay'} [scope] Draw the whole activity or only the trimmed overlay window; absent = follow the timeline's "Plots show" choice.
  */

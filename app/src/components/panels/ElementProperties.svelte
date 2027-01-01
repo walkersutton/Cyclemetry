@@ -662,6 +662,8 @@
       'scale_ticks',
       'pulse_bpm',
       'pulse_amplitude',
+      'bar_seconds',
+      'upcoming_opacity',
     ]
     const rangeBoundFields = ['min', 'max']
     let value = rangeBoundFields.includes(field)
@@ -1096,6 +1098,18 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
     } else {
       app.updateElement(s.id, { color: raw })
     }
+  }
+
+  // ── Plot bars and progress ────────────────────────────────────────────────
+  function setPlotBars(on) {
+    const s = selected()
+    if (!s) return
+    if (!on) return app.updateElement(s.id, { bar_seconds: undefined })
+    // Bars are drawn with the fill, so a fill turned all the way down would
+    // make them invisible.
+    const patch = { bar_seconds: 10 }
+    if (s.item.fill?.opacity === 0) patch.fill = { ...s.item.fill, opacity: 1 }
+    app.updateElement(s.id, patch)
   }
 
   // ── Plot color-by (banded coloring by a second metric) ────────────────────
@@ -2201,16 +2215,18 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
             />
           {/if}
         </label>
-        <label class="space-y-1 block">
-          <span class="text-xs text-zinc-500">Line width (px)</span>
-          <Input
-            type="number"
-            value={item.line?.width ?? 1.75}
-            min={0}
-            step={0.25}
-            oninput={(e) => updateNested('line', 'width', e.target.value)}
-          />
-        </label>
+        {#if isCourse || !item.bar_seconds}
+          <label class="space-y-1 block">
+            <span class="text-xs text-zinc-500">Line width (px)</span>
+            <Input
+              type="number"
+              value={item.line?.width ?? 1.75}
+              min={0}
+              step={0.25}
+              oninput={(e) => updateNested('line', 'width', e.target.value)}
+            />
+          </label>
+        {/if}
         <label class="space-y-1 block">
           <span class="text-xs text-zinc-500">Point size (area px²)</span>
           <Input
@@ -2231,6 +2247,89 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
           </label>
         {/if}
       </section>
+
+      {#if !isCourse}
+        <section class="mb-4 space-y-2">
+          <p class="text-[10px] uppercase tracking-wider text-zinc-600">Bars</p>
+          <label
+            class="flex items-center justify-between gap-3 rounded-[6px] border border-transparent bg-[var(--panel2)] px-2.5 py-2"
+          >
+            <span class="text-xs text-zinc-500">Show as bars</span>
+            <Switch
+              checked={item.bar_seconds != null}
+              ariaLabel="Show as bars"
+              onchange={setPlotBars}
+            />
+          </label>
+          {#if item.bar_seconds != null}
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Seconds per bar</span>
+              <Input
+                type="number"
+                value={item.bar_seconds}
+                min={1}
+                step={1}
+                oninput={(e) => {
+                  if (Number(e.target.value) > 0)
+                    update('bar_seconds', e.target.value)
+                }}
+              />
+            </label>
+          {/if}
+        </section>
+
+        <section class="mb-4 space-y-2">
+          <p class="text-[10px] uppercase tracking-wider text-zinc-600">
+            Progress
+          </p>
+          <label class="space-y-1 block">
+            <span class="text-xs text-zinc-500">Ahead opacity (0–1)</span>
+            <OpacityControl
+              value={item.upcoming_opacity ?? 1}
+              oninput={(e) =>
+                update(
+                  'upcoming_opacity',
+                  Number(e.target.value) < 1 ? e.target.value : undefined,
+                )}
+            />
+          </label>
+          <label
+            class="flex items-center justify-between gap-3 rounded-[6px] border border-transparent bg-[var(--panel2)] px-2.5 py-2"
+          >
+            <span class="text-xs text-zinc-500">Position line</span>
+            <Switch
+              checked={item.playhead != null}
+              ariaLabel="Position line"
+              onchange={(on) =>
+                update(
+                  'playhead',
+                  on ? { color: '#ffffff', width: 6 } : undefined,
+                )}
+            />
+          </label>
+          {#if item.playhead != null}
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Line color</span>
+              <ColorInput
+                value={item.playhead.color ?? '#ffffff'}
+                vars={sceneVars}
+                onchange={(v) => updateNested('playhead', 'color', v)}
+              />
+            </label>
+            <label class="space-y-1 block">
+              <span class="text-xs text-zinc-500">Line width (px)</span>
+              <Input
+                type="number"
+                value={item.playhead.width ?? 3}
+                min={1}
+                step={1}
+                oninput={(e) =>
+                  updateNested('playhead', 'width', e.target.value)}
+              />
+            </label>
+          {/if}
+        </section>
+      {/if}
 
       <!-- Color by: band-color segments by a second metric (TdF-style profiles) -->
       {@const cb = item.color_by}
@@ -2265,7 +2364,7 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
             <p class="text-[10px] text-zinc-600 italic">
               Colors the route line.
             </p>
-          {:else}
+          {:else if !item.bar_seconds}
             <label class="space-y-1 block">
               <span class="text-xs text-zinc-500">Apply to</span>
               <Select
@@ -2329,7 +2428,8 @@ Looks unrealistic for ${item.value} (expected ${issue.expected}). Enter a manual
                       }}
                     />
                   {:else}
-                    <span class="w-20 shrink-0 text-center text-xs text-zinc-500"
+                    <span
+                      class="w-20 shrink-0 text-center text-xs text-zinc-500"
                       >above</span
                     >
                   {/if}

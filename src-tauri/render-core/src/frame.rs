@@ -444,6 +444,11 @@ impl OverlayElement for PlotConfig {
                 y,
                 distance,
                 frame_distance,
+                seconds: if self.effective_bar_seconds().is_some() {
+                    plotted.elapsed_seconds.clone()
+                } else {
+                    Vec::new()
+                },
                 frame_points,
                 color,
             },
@@ -497,7 +502,9 @@ impl OverlayElement for PlotConfig {
                 .map(|markers| !markers.is_empty())
                 .unwrap_or(false)
             || self.line_past_opacity().is_some()
-            || self.line_future_opacity().is_some();
+            || self.line_future_opacity().is_some()
+            || self.effective_upcoming_opacity().is_some()
+            || self.effective_playhead().is_some();
         if needs_dynamic_chart {
             chart.draw_on_canvas(canvas, frame_idx);
         } else {
@@ -2502,6 +2509,39 @@ mod tests {
         // No zones: the meter keeps its authored white fill.
         let frame = build(None);
         assert_eq!(px(&frame, 80, 400), (255, 255, 255), "meter without zones");
+    }
+
+    /// A bar plot with no tracking point still has to redraw every frame for
+    /// its playhead and dimmed upcoming part.
+    #[test]
+    fn playhead_moves_on_a_plot_without_a_tracking_point() {
+        use super::{SceneCache, render_frame};
+        use crate::activity::Activity;
+
+        let raw = serde_json::json!({
+            "scene": { "width": 640, "height": 120 },
+            "elements": [
+                { "type": "plot", "id": "p", "value": "power",
+                  "x": 0, "y": 0, "width": 640, "height": 120,
+                  "bar_seconds": 10, "upcoming_opacity": 0.5,
+                  "playhead": { "color": "#00ff00", "width": 4 } }
+            ]
+        });
+        let mut template = Template::from_value(raw).unwrap();
+        template.scene.fps = 1;
+        let activity = Activity::synthetic(600)
+            .sample_for_scene(&template.scene, true)
+            .unwrap();
+        let cache = SceneCache::build(&activity, &template, "/nonexistent", &[]).unwrap();
+        // The top row is above every bar but the tallest: only the playhead
+        // paints pure green there.
+        let playhead_at = |frame_idx: usize| {
+            let frame = render_frame(frame_idx, &cache, &activity, &template, None, None);
+            (0..640).find(|x| frame[x * 4..x * 4 + 4] == [0, 0xff, 0, 0xff])
+        };
+        let early = playhead_at(100).expect("playhead");
+        let late = playhead_at(500).expect("playhead");
+        assert!(late > early + 300, "{early} -> {late}");
     }
 
     /// Mirrors the native_demo preview path when the user drags the timeline
